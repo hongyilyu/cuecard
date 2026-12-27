@@ -22,8 +22,11 @@ impl Query {
     pub fn parse(query: &str) -> Self {
         let mut groups: Vec<Vec<Atom>> = Vec::new();
         let mut joins_previous = false;
+        let mut after_bar = false;
         for word in words(query) {
-            if word == "|" {
+            // Like in fzf, a bar with nothing to join is searched for.
+            after_bar = word == "|" && !after_bar && !groups.is_empty();
+            if after_bar {
                 joins_previous = true;
                 continue;
             }
@@ -36,8 +39,8 @@ impl Query {
                     Some(group) if joins_previous => group.push(term),
                     _ => groups.push(vec![term]),
                 }
+                joins_previous = false;
             }
-            joins_previous = false;
         }
         Self { groups }
     }
@@ -49,8 +52,8 @@ impl Query {
         title: Option<&str>,
         body: &str,
     ) -> Option<Relevance> {
-        let title = characters(title.unwrap_or_default());
-        let body = characters(body);
+        let title = title.unwrap_or_default().chars().collect::<Vec<_>>();
+        let body = body.chars().collect::<Vec<_>>();
         let mut relevance = Relevance::default();
         for group in &self.groups {
             let best = group
@@ -83,26 +86,24 @@ fn term_relevance(
 }
 
 fn score(term: &Atom, field: &[char], matcher: &mut Matcher) -> Option<u16> {
+    // nucleo 0.3.1 compares ASCII bytes with a case-sensitive `^` or `$` as a whole,
+    // so `^Code` would miss "Code review". Characters don't have that problem.
     let field = Utf32Str::Unicode(field);
-    let score = term.score(field, matcher)?;
-    if term.negative || !matches!(term.kind, AtomKind::Fuzzy | AtomKind::Substring) {
-        return Some(score);
+    let score = term.score(field, matcher);
+    if !matches!(term.kind, AtomKind::Fuzzy | AtomKind::Substring) {
+        return score;
     }
-    // nucleo can settle for scattered letters in a long text, or for the "test" in
-    // "latest" when the word itself comes later. So also score the word at every
-    // place it could end, with the case rules `term.score` left in the matcher.
-    (1..field.len())
+    // nucleo misses `'word` at the very end, and can settle for scattered letters in
+    // a long text or for the "test" in "latest". So score the word at every place it
+    // could end, with the case rules `term.score` left in the matcher.
+    let word = (1..=field.len())
         .filter_map(|end| matcher.postfix_match(field.slice(..end), term.needle_text()))
-        .chain([score])
-        .max()
-}
-
-/// The text in the only form nucleo 0.3.1 matches correctly. Given ASCII bytes,
-/// its case-sensitive `^` and `$` compare against the whole text, so `^Code`
-/// misses "Code review". Given characters, `'word` misses a word at the very end,
-/// so a paragraph separator, which nobody searches for, follows the text.
-fn characters(text: &str) -> Vec<char> {
-    text.chars().chain(['\u{2029}']).collect()
+        .max();
+    if term.negative {
+        word.is_none().then_some(0)
+    } else {
+        score.max(word)
+    }
 }
 
 /// Splits on spaces, except those escaped with a backslash.
@@ -201,22 +202,21 @@ mod tests {
         assert!(finds("diff | docker"));
         assert!(!finds("docker | kafka"));
         assert!(!finds("diff | docker kafka"));
+        assert!(finds("docker | ! diff"));
+        assert!(finds("docker | ! | diff"));
+    }
+
+    #[test]
+    fn a_bar_with_nothing_to_join_is_searched_for() {
+        for query in ["|", "| jq", "cat | | jq"] {
+            assert!(relevance(query, None, "cat a | jq").is_some(), "{query:?}");
+            assert!(relevance(query, None, "jq").is_none(), "{query:?}");
+        }
     }
 
     #[test]
     fn unfinished_operators_do_not_hide_results() {
-        for query in [
-            "!",
-            "^",
-            "'",
-            "$",
-            "|",
-            "| diff",
-            "diff |",
-            "diff | | bug",
-            "diff | !",
-            "diff !",
-        ] {
+        for query in ["!", "^", "'", "$", "diff |", "diff | !", "diff !"] {
             assert!(finds(query), "{query:?} hid the prompt");
         }
     }
@@ -297,11 +297,16 @@ mod tests {
         let title = relevance("commit", Some("Commit"), "text");
         assert!(title.is_some());
         assert_eq!(both, title);
+
+        let weak_title = relevance("commit", Some("Comma list"), "text");
+        let good_text = relevance("commit", Some("Comma list"), "commit");
+        assert!(good_text > weak_title);
     }
 
     #[test]
     fn a_line_break_in_the_query_has_to_match() {
         assert!(relevance("build\n", None, "build").is_none());
         assert!(relevance("build\n", None, "build\nrun").is_some());
+        assert!(relevance("build\n$", None, "build\n").is_some());
     }
 }

@@ -184,18 +184,20 @@ fn no_command_prints_readable_help() {
 #[test]
 fn simultaneous_first_runs_all_succeed() {
     let cuecard = Cuecard::new();
-    let children: Vec<_> = (0..8)
+    let mut children: Vec<_> = (0..8)
         .map(|_| {
-            let mut child = cuecard
+            cuecard
                 .command(&["add"])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .spawn()
-                .unwrap();
-            child.stdin.take().unwrap().write_all(b"text").unwrap();
-            child
+                .unwrap()
         })
         .collect();
+    // Each one waits for its text, so they reach the library together.
+    for child in &mut children {
+        child.stdin.take().unwrap().write_all(b"text").unwrap();
+    }
     for mut child in children {
         assert!(child.wait().unwrap().success());
     }
@@ -205,7 +207,7 @@ fn simultaneous_first_runs_all_succeed() {
 #[cfg(target_os = "linux")]
 mod linux {
     use std::{
-        os::unix::fs::PermissionsExt,
+        os::unix::fs::{PermissionsExt, symlink},
         thread,
         time::{Duration, Instant},
     };
@@ -226,17 +228,38 @@ mod linux {
     }
 
     #[test]
-    fn the_default_library_is_private_to_the_user() {
-        let home = tempfile::tempdir().unwrap();
-        let mut add = Command::new(env!("CARGO_BIN_EXE_cuecard"));
-        add.arg("add")
-            .env("CUECARD_DB", "")
-            .env("XDG_DATA_HOME", home.path());
+    fn a_new_library_is_private_to_the_user() {
+        let cuecard = Cuecard::new();
+        let path = cuecard.directory.path();
+        symlink("linked.sqlite3", path.join("link")).unwrap();
+        for (database, file) in [
+            ("plain", "plain"),
+            ("new/directory", "new/directory"),
+            ("link", "linked.sqlite3"),
+            ("file:name", "file:name"),
+        ] {
+            let mut add = cuecard.command(&["add"]);
+            add.current_dir(path).env("CUECARD_DB", database);
+            assert!(run(&mut add, b"text").status.success(), "{database}");
+            let library = fs::metadata(path.join(file)).unwrap();
+            assert_eq!(library.permissions().mode() & 0o777, 0o600, "{database}");
+            assert_ne!(library.len(), 0, "{database} was saved somewhere else");
+        }
+    }
+
+    #[test]
+    fn an_empty_cuecard_db_means_the_default_library() {
+        let cuecard = Cuecard::new();
+        let mut add = cuecard.command(&["add"]);
+        add.env("CUECARD_DB", "")
+            .env("XDG_DATA_HOME", cuecard.directory.path());
         assert!(run(&mut add, b"text").status.success());
-        let library = home.path().join("cuecard/library.sqlite3");
-        assert_eq!(
-            fs::metadata(library).unwrap().permissions().mode() & 0o777,
-            0o600
+        assert!(
+            cuecard
+                .directory
+                .path()
+                .join("cuecard/library.sqlite3")
+                .is_file()
         );
     }
 

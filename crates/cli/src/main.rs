@@ -12,10 +12,7 @@ use std::{
     process::ExitCode,
 };
 
-use clap::{
-    Args, Parser, Subcommand,
-    error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand as MISSING_COMMAND,
-};
+use clap::{Args, Parser, Subcommand, error::ErrorKind};
 use serde::Serialize;
 use serde_json::json;
 
@@ -96,7 +93,12 @@ fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         // Asking for help or the version, or giving no command, gets plain text.
-        Err(error) if !error.use_stderr() || error.kind() == MISSING_COMMAND => error.exit(),
+        Err(error)
+            if !error.use_stderr()
+                || error.kind() == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand =>
+        {
+            error.exit()
+        }
         Err(error) => {
             report("usage", error.to_string().trim_end());
             return ExitCode::from(2);

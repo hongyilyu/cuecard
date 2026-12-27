@@ -45,6 +45,7 @@ Failures print `{"error":{"code":"…","message":"…"}}` to standard error and 
 with status 1, or 2 when the command itself is wrong. The codes are `usage`,
 `not_found`, `empty_text`, `invalid_input`, `clipboard`, `library` and `output`.
 After `output`, the command has taken effect and only its result is missing.
+`cuecard` without a command prints its help and exits with status 2.
 
 Search takes most of fzf's syntax. Words match fuzzily and all of them must
 match. Use `'word` for an exact match, `^word` and `word$` for the start and

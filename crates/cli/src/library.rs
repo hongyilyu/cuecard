@@ -3,14 +3,13 @@
 use std::{
     cmp::Reverse,
     fs::{self, OpenOptions},
-    io,
     os::unix::fs::OpenOptionsExt,
-    path::Path,
+    path::{self, Path},
     time::Duration,
 };
 
 use nucleo_matcher::Matcher;
-use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, named_params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, TransactionBehavior, named_params};
 use serde::Serialize;
 
 use crate::{clipboard::ClipboardError, error::Error, search::Query};
@@ -56,29 +55,51 @@ pub struct Library {
 impl Library {
     /// Opens the library at `path`, creating it on first use.
     pub fn open(path: &Path) -> Result<Self, Error> {
-        create_private(path).map_err(Error::Create)?;
-        Self::prepare(Connection::open(path)?)
+        // SQLite reads names like `file:x` and `:memory:` in its own way, but an
+        // absolute path is always a file.
+        let path = path::absolute(path).map_err(Error::Create)?;
+        if let Some(directory) = path.parent() {
+            fs::create_dir_all(directory).map_err(Error::Create)?;
+        }
+        // Prompts can be private, so a new library is only for its owner.
+        if !path.exists() {
+            OpenOptions::new()
+                .append(true)
+                .create(true)
+                .mode(0o600)
+                .open(&path)
+                .map_err(Error::Create)?;
+        }
+        Self::prepare(Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )?)
     }
 
-    fn prepare(connection: Connection) -> Result<Self, Error> {
+    fn prepare(mut connection: Connection) -> Result<Self, Error> {
         connection.busy_timeout(Duration::from_secs(5))?;
-        match connection.pragma_query_value(None, "user_version", |row| row.get(0))? {
-            SCHEMA_VERSION => {}
-            // Two first runs can both get here, so this has to be safe to repeat.
-            // AUTOINCREMENT never reuses an ID, so one held by an open window
-            // can't come to mean a different prompt.
-            0 => connection.execute_batch(&format!(
-                "BEGIN IMMEDIATE;
-                CREATE TABLE IF NOT EXISTS prompts (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    title TEXT,
-                    body TEXT NOT NULL,
-                    copy_count INTEGER NOT NULL DEFAULT 0
-                ) STRICT;
-                PRAGMA user_version = {SCHEMA_VERSION};
-                COMMIT;"
-            ))?,
-            _ => return Err(Error::NewerLibrary),
+        if schema_version(&connection)? != SCHEMA_VERSION {
+            let transaction =
+                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            // Another first run may have created the library while this one waited.
+            match schema_version(&transaction)? {
+                SCHEMA_VERSION => {}
+                0 => {
+                    // AUTOINCREMENT never reuses an ID, so one held by an open window
+                    // can't come to mean a different prompt.
+                    transaction.execute_batch(
+                        "CREATE TABLE prompts (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            title TEXT,
+                            body TEXT NOT NULL,
+                            copy_count INTEGER NOT NULL DEFAULT 0
+                        ) STRICT;",
+                    )?;
+                    transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+                    transaction.commit()?;
+                }
+                _ => return Err(Error::NewerLibrary),
+            }
         }
         Ok(Self { connection })
     }
@@ -198,21 +219,8 @@ impl Library {
     }
 }
 
-/// Creates the file for its owner only, since prompts can be private. SQLite
-/// gives its temporary files the same permissions.
-fn create_private(path: &Path) -> io::Result<()> {
-    if let Some(directory) = path.parent() {
-        fs::create_dir_all(directory)?;
-    }
-    let created = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path);
-    match created {
-        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
-        _ => Ok(()),
-    }
+fn schema_version(connection: &Connection) -> rusqlite::Result<i64> {
+    connection.pragma_query_value(None, "user_version", |row| row.get(0))
 }
 
 fn reject_blank(text: &str) -> Result<(), Error> {
@@ -488,5 +496,19 @@ mod tests {
         ] {
             assert_eq!(result.unwrap_err().code(), "library");
         }
+    }
+
+    #[test]
+    fn another_apps_prompts_are_left_alone() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("other.sqlite3");
+        let other = Connection::open(&path).unwrap();
+        other
+            .execute_batch(
+                "CREATE TABLE prompts (id INTEGER, title TEXT, body TEXT, copy_count INTEGER);",
+            )
+            .unwrap();
+        assert!(Library::open(&path).is_err());
+        assert_eq!(schema_version(&other).unwrap(), 0);
     }
 }
