@@ -1,0 +1,7 @@
+[package]
+name = "cuecard-gui"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Desktop prompt launcher for Cuecard"

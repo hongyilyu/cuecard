@@ -1,0 +1,8 @@
+/target/
+.DS_Store
+
+# Local prompt libraries and SQLite sidecar files
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
