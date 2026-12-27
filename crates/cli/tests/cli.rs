@@ -146,7 +146,6 @@ fn failures_are_json_with_a_code() {
         (&["add"], b"\xff", (1, "invalid_input")),
         (&["show", "nine"], b"", (2, "usage")),
         (&["nonsense"], b"", (2, "usage")),
-        (&[], b"", (2, "usage")),
     ] {
         let (status, code) = cuecard.failure(args, stdin);
         assert_eq!((status, code.as_str()), expected, "{args:?}");
@@ -176,6 +175,13 @@ fn help_and_version_are_plain_text() {
 }
 
 #[test]
+fn no_command_prints_readable_help() {
+    let output = Cuecard::new().output(&[], b"");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stderr.starts_with(b"Manage"));
+}
+
+#[test]
 fn simultaneous_first_runs_all_succeed() {
     let cuecard = Cuecard::new();
     let children: Vec<_> = (0..8)
@@ -200,7 +206,6 @@ fn simultaneous_first_runs_all_succeed() {
 mod linux {
     use std::{
         os::unix::fs::PermissionsExt,
-        path::Path,
         thread,
         time::{Duration, Instant},
     };
@@ -225,16 +230,14 @@ mod linux {
         let home = tempfile::tempdir().unwrap();
         let mut add = Command::new(env!("CARGO_BIN_EXE_cuecard"));
         add.arg("add")
-            .env_remove("CUECARD_DB")
+            .env("CUECARD_DB", "")
             .env("XDG_DATA_HOME", home.path());
         assert!(run(&mut add, b"text").status.success());
-        let directory = home.path().join("cuecard");
-        assert!(directory.join("library.sqlite3").is_file());
-        assert_eq!(mode(&directory), 0o700);
-    }
-
-    fn mode(path: &Path) -> u32 {
-        fs::metadata(path).unwrap().permissions().mode() & 0o777
+        let library = home.path().join("cuecard/library.sqlite3");
+        assert_eq!(
+            fs::metadata(library).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 
     /// The README says how to run this one.
@@ -257,8 +260,8 @@ mod linux {
         let mut clipboard = Clipboard::new().unwrap();
 
         copy(&["copy", "1"], b"");
-        // Long enough for a holder that doesn't stay to be gone.
-        thread::sleep(Duration::from_millis(500));
+        // Past the holder's 3-second limit for the display to answer.
+        thread::sleep(Duration::from_millis(3500));
         assert_eq!(clipboard.get_text().unwrap(), "saved");
 
         let draft = "日本語 draft\n".repeat(100_000);

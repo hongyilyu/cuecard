@@ -8,8 +8,8 @@ pub enum ClipboardError {
     #[error("{0}")]
     Holder(String),
     #[cfg(target_os = "linux")]
-    #[error("couldn't start the clipboard holder: {0}")]
-    StartHolder(#[from] std::io::Error),
+    #[error("the clipboard holder failed: {0}")]
+    HolderIo(#[from] std::io::Error),
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -93,6 +93,7 @@ mod holder {
                 return Err(error.into());
             }
         };
+        // Stops the countdown in `exit_without_display`.
         drop(taken);
         writeln!(stdout, "{READY}")?;
         // Returns only once something else is copied, so `take` sets the text first

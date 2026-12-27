@@ -1,7 +1,7 @@
 //! fzf's extended search syntax, matched against a prompt's title and text.
 
 use nucleo_matcher::{
-    Matcher, Utf32Str, chars,
+    Matcher, Utf32Str,
     pattern::{Atom, AtomKind, CaseMatching, Normalization},
 };
 
@@ -23,7 +23,7 @@ impl Query {
         let mut groups: Vec<Vec<Atom>> = Vec::new();
         let mut joins_previous = false;
         for word in words(query) {
-            if word == "|" && !joins_previous && !groups.is_empty() {
+            if word == "|" {
                 joins_previous = true;
                 continue;
             }
@@ -53,23 +53,33 @@ impl Query {
         let body = characters(body);
         let mut relevance = Relevance::default();
         for group in &self.groups {
-            // Like fzf, the first term that matches speaks for its group.
-            let (title_score, body_score) = group.iter().find_map(|term| {
-                let title_score = score(term, &title, matcher);
-                let body_score = score(term, &body, matcher);
-                // An exclusion has to hold for both fields.
-                let holds = if term.negative {
-                    title_score.is_some() && body_score.is_some()
-                } else {
-                    title_score.is_some() || body_score.is_some()
-                };
-                holds.then_some((title_score, body_score))
-            })?;
-            relevance.score += u32::from(title_score.max(body_score).unwrap_or_default());
-            relevance.title_score += u32::from(title_score.unwrap_or_default());
+            let best = group
+                .iter()
+                .filter_map(|term| term_relevance(term, &title, &body, matcher))
+                .max()?;
+            relevance.score += best.score;
+            relevance.title_score += best.title_score;
         }
         Some(relevance)
     }
+}
+
+fn term_relevance(
+    term: &Atom,
+    title: &[char],
+    body: &[char],
+    matcher: &mut Matcher,
+) -> Option<Relevance> {
+    let title_score = score(term, title, matcher);
+    let body_score = score(term, body, matcher);
+    // An exclusion has to hold for both fields.
+    if term.negative && (title_score.is_none() || body_score.is_none()) {
+        return None;
+    }
+    Some(Relevance {
+        score: title_score.max(body_score)?.into(),
+        title_score: title_score.unwrap_or_default().into(),
+    })
 }
 
 fn score(term: &Atom, field: &[char], matcher: &mut Matcher) -> Option<u16> {
@@ -90,9 +100,9 @@ fn score(term: &Atom, field: &[char], matcher: &mut Matcher) -> Option<u16> {
 /// The text in the only form nucleo 0.3.1 matches correctly. Given ASCII bytes,
 /// its case-sensitive `^` and `$` compare against the whole text, so `^Code`
 /// misses "Code review". Given characters, `'word` misses a word at the very end,
-/// which the added newline prevents.
+/// so a paragraph separator, which nobody searches for, follows the text.
 fn characters(text: &str) -> Vec<char> {
-    chars::graphemes(text).chain(['\n']).collect()
+    text.chars().chain(['\u{2029}']).collect()
 }
 
 /// Splits on spaces, except those escaped with a backslash.
@@ -195,7 +205,18 @@ mod tests {
 
     #[test]
     fn unfinished_operators_do_not_hide_results() {
-        for query in ["!", "^", "'", "$", "diff |", "diff | !", "diff !"] {
+        for query in [
+            "!",
+            "^",
+            "'",
+            "$",
+            "|",
+            "| diff",
+            "diff |",
+            "diff | | bug",
+            "diff | !",
+            "diff !",
+        ] {
             assert!(finds(query), "{query:?} hid the prompt");
         }
     }
@@ -253,5 +274,34 @@ mod tests {
         let scattered = relevance("commit", None, "come mid it.");
         assert!(scattered.is_some());
         assert!(word > scattered);
+    }
+
+    #[test]
+    fn every_part_of_a_character_counts() {
+        assert!(relevance("नाम", None, "नाम").is_some());
+        assert!(relevance("नाम", None, "नमक").is_none());
+        assert!(relevance("🇬🇧", None, "🇬🇷").is_none());
+    }
+
+    #[test]
+    fn a_match_beats_an_exclusion_that_also_holds() {
+        let matched = relevance("!beta | dog", None, "dog");
+        let excluded = relevance("!beta | dog", None, "cat");
+        assert!(excluded.is_some());
+        assert!(matched > excluded);
+    }
+
+    #[test]
+    fn the_better_field_decides() {
+        let both = relevance("commit", Some("Commit"), "come to my next visit");
+        let title = relevance("commit", Some("Commit"), "text");
+        assert!(title.is_some());
+        assert_eq!(both, title);
+    }
+
+    #[test]
+    fn a_line_break_in_the_query_has_to_match() {
+        assert!(relevance("build\n", None, "build").is_none());
+        assert!(relevance("build\n", None, "build\nrun").is_some());
     }
 }

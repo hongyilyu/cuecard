@@ -12,14 +12,14 @@ use std::{
     process::ExitCode,
 };
 
-use clap::{Args, Parser, Subcommand};
+use clap::{
+    Args, Parser, Subcommand,
+    error::ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand as MISSING_COMMAND,
+};
 use serde::Serialize;
 use serde_json::json;
 
-use crate::{
-    error::Error,
-    library::{Changes, Library},
-};
+use crate::{error::Error, library::Library};
 
 /// Manage and copy the prompts in your Cuecard library.
 ///
@@ -45,22 +45,31 @@ enum Command {
         query: String,
     },
     /// Show one prompt
-    Show { id: i64 },
+    Show {
+        /// The prompt's ID, as shown by `list`
+        id: i64,
+    },
     /// Save a new prompt, reading its text from standard input
     Add {
+        /// What lists call the prompt, instead of its first non-blank line
         #[arg(long, allow_hyphen_values = true)]
         title: Option<String>,
     },
     /// Change a saved prompt's title, text or both
     Edit {
+        /// The prompt's ID, as shown by `list`
         id: i64,
         #[command(flatten)]
         changes: EditArgs,
     },
     /// Delete a prompt and print what it was
-    Delete { id: i64 },
+    Delete {
+        /// The prompt's ID, as shown by `list`
+        id: i64,
+    },
     /// Copy a prompt to the clipboard and count the copy
     Copy {
+        /// The prompt's ID, as shown by `list`
         id: i64,
         /// Copy the text on standard input instead, without saving it
         #[arg(long)]
@@ -86,7 +95,8 @@ struct EditArgs {
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
-        Err(error) if !error.use_stderr() => error.exit(),
+        // Asking for help or the version, or giving no command, gets plain text.
+        Err(error) if !error.use_stderr() || error.kind() == MISSING_COMMAND => error.exit(),
         Err(error) => {
             report("usage", error.to_string().trim_end());
             return ExitCode::from(2);
@@ -111,11 +121,7 @@ fn run(command: Command) -> Result<(), Error> {
         }
         Command::Edit { id, changes } => {
             let body = changes.stdin.then(read_stdin).transpose()?;
-            let changes = Changes {
-                title: changes.title.as_deref(),
-                body: body.as_deref(),
-            };
-            print(&open_library()?.edit(id, &changes)?)
+            print(&open_library()?.edit(id, changes.title.as_deref(), body.as_deref())?)
         }
         Command::Delete { id } => print(&open_library()?.delete(id)?),
         Command::Copy { id, stdin } => {

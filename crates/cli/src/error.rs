@@ -14,8 +14,8 @@ pub enum Error {
     Clipboard(#[from] ClipboardError),
     #[error("couldn't find a data directory for the library; set CUECARD_DB to a file path")]
     NoDataDirectory,
-    #[error("couldn't create the library's directory: {0}")]
-    CreateDirectory(#[source] io::Error),
+    #[error("couldn't create the library: {0}")]
+    Create(#[source] io::Error),
     #[error("this library was saved by a newer version of Cuecard")]
     NewerLibrary,
     #[error("the library failed: {0}")]
@@ -32,10 +32,9 @@ impl Error {
             Self::EmptyText => "empty_text",
             Self::Input(_) => "invalid_input",
             Self::Clipboard(_) => "clipboard",
-            Self::NoDataDirectory
-            | Self::CreateDirectory(_)
-            | Self::NewerLibrary
-            | Self::Library(_) => "library",
+            Self::NoDataDirectory | Self::Create(_) | Self::NewerLibrary | Self::Library(_) => {
+                "library"
+            }
             Self::Output(_) => "output",
         }
     }

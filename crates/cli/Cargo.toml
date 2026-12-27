@@ -14,7 +14,8 @@ path = "src/main.rs"
 arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
 clap = { version = "4.6.10", features = ["derive"] }
 dirs = "7.0.0"
-nucleo-matcher = "0.3.1"
+# Without unicode-segmentation, which would drop accents and vowel signs from text.
+nucleo-matcher = { version = "0.3.1", default-features = false, features = ["unicode-casefold", "unicode-normalization"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

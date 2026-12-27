@@ -20,6 +20,8 @@ cargo run --bin cuecard-gui
 
 ## Command line
 
+Install the command with `cargo install --path crates/cli --locked`.
+
 ```sh
 cuecard add --title "Code review" < review.md   # save a prompt
 cuecard list                                    # most copied first
@@ -42,6 +44,7 @@ one prompt:
 Failures print `{"error":{"code":"…","message":"…"}}` to standard error and exit
 with status 1, or 2 when the command itself is wrong. The codes are `usage`,
 `not_found`, `empty_text`, `invalid_input`, `clipboard`, `library` and `output`.
+After `output`, the command has taken effect and only its result is missing.
 
 Search takes most of fzf's syntax. Words match fuzzily and all of them must
 match. Use `'word` for an exact match, `^word` and `word$` for the start and
@@ -61,7 +64,7 @@ something else or log out.
 - Open Cuecard with a global shortcut. The left pane lists prompts by copy
   count, most used first. Fuzzy search matches both the optional title and
   the prompt text, and puts the most relevant first. Untitled prompts use
-  their first line as a label.
+  their first non-blank line as a label.
 - Select a prompt to see its full plain text in the right pane. Edit it
   directly and choose **Save** to update the library. Closing the window
   discards unsaved edits.

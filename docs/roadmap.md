@@ -10,8 +10,8 @@ without losing the original.
 
 - Manually create, view, edit, and delete prompts stored locally in SQLite.
 - Each prompt has a required plain-text body that supports multiple lines
-  and an optional title. When the title is empty, the first line of the
-  prompt serves as its label.
+  and an optional title. When the title is empty, the first non-blank
+  line of the prompt serves as its label.
 
 ### Search and ranking
 

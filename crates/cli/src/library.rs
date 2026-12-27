@@ -1,6 +1,13 @@
 //! The prompt library, stored in one SQLite file.
 
-use std::{cmp::Reverse, fs::DirBuilder, os::unix::fs::DirBuilderExt, path::Path, time::Duration};
+use std::{
+    cmp::Reverse,
+    fs::{self, OpenOptions},
+    io,
+    os::unix::fs::OpenOptionsExt,
+    path::Path,
+    time::Duration,
+};
 
 use nucleo_matcher::Matcher;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, named_params};
@@ -15,7 +22,7 @@ const COLUMNS: &str = "id, title, body, copy_count";
 pub struct Prompt {
     pub id: i64,
     pub title: Option<String>,
-    /// What to call the prompt in a list: its title, or else its first line.
+    /// What to call the prompt in a list: its title, or else its first non-blank line.
     pub label: String,
     pub body: String,
     pub copy_count: i64,
@@ -40,14 +47,6 @@ impl Prompt {
     }
 }
 
-/// The fields to change on a saved prompt. `None` keeps the saved value.
-#[derive(Default)]
-pub struct Changes<'a> {
-    /// A blank title removes it.
-    pub title: Option<&'a str>,
-    pub body: Option<&'a str>,
-}
-
 /// Writes go through `query_one`. `query_row` stops at the returned row and drops
 /// the error when the commit then fails, so a lost save would look like a success.
 pub struct Library {
@@ -57,42 +56,29 @@ pub struct Library {
 impl Library {
     /// Opens the library at `path`, creating it on first use.
     pub fn open(path: &Path) -> Result<Self, Error> {
-        if let Some(directory) = path.parent() {
-            // Prompts can be private, so new directories are closed to other users.
-            DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(directory)
-                .map_err(Error::CreateDirectory)?;
-        }
+        create_private(path).map_err(Error::Create)?;
         Self::prepare(Connection::open(path)?)
     }
 
-    fn prepare(mut connection: Connection) -> Result<Self, Error> {
+    fn prepare(connection: Connection) -> Result<Self, Error> {
         connection.busy_timeout(Duration::from_secs(5))?;
-        if schema_version(&connection)? != SCHEMA_VERSION {
-            // Another process may be creating the same library, so look again
-            // once this one holds the write lock.
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            match schema_version(&transaction)? {
-                0 => {
-                    // AUTOINCREMENT never reuses an ID, so one held by an open
-                    // window can't come to mean a different prompt.
-                    transaction.execute_batch(
-                        "CREATE TABLE prompts (
-                            id INTEGER PRIMARY KEY AUTOINCREMENT,
-                            title TEXT,
-                            body TEXT NOT NULL,
-                            copy_count INTEGER NOT NULL DEFAULT 0
-                        ) STRICT;",
-                    )?;
-                    transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-                    transaction.commit()?;
-                }
-                SCHEMA_VERSION => {}
-                _ => return Err(Error::NewerLibrary),
-            }
+        match connection.pragma_query_value(None, "user_version", |row| row.get(0))? {
+            SCHEMA_VERSION => {}
+            // Two first runs can both get here, so this has to be safe to repeat.
+            // AUTOINCREMENT never reuses an ID, so one held by an open window
+            // can't come to mean a different prompt.
+            0 => connection.execute_batch(&format!(
+                "BEGIN IMMEDIATE;
+                CREATE TABLE IF NOT EXISTS prompts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT,
+                    body TEXT NOT NULL,
+                    copy_count INTEGER NOT NULL DEFAULT 0
+                ) STRICT;
+                PRAGMA user_version = {SCHEMA_VERSION};
+                COMMIT;"
+            ))?,
+            _ => return Err(Error::NewerLibrary),
         }
         Ok(Self { connection })
     }
@@ -141,8 +127,9 @@ impl Library {
         )?)
     }
 
-    pub fn edit(&self, id: i64, changes: &Changes) -> Result<Prompt, Error> {
-        if let Some(body) = changes.body {
+    /// `None` keeps the saved title or text. A blank title removes it.
+    pub fn edit(&self, id: i64, title: Option<&str>, body: Option<&str>) -> Result<Prompt, Error> {
+        if let Some(body) = body {
             reject_blank(body)?;
         }
         self.connection
@@ -155,9 +142,9 @@ impl Library {
                 ),
                 named_params! {
                     ":id": id,
-                    ":sets_title": changes.title.is_some(),
-                    ":title": changes.title.and_then(clean_title),
-                    ":body": changes.body,
+                    ":sets_title": title.is_some(),
+                    ":title": title.and_then(clean_title),
+                    ":body": body,
                 },
                 Prompt::from_row,
             )
@@ -211,8 +198,21 @@ impl Library {
     }
 }
 
-fn schema_version(connection: &Connection) -> rusqlite::Result<i64> {
-    connection.pragma_query_value(None, "user_version", |row| row.get(0))
+/// Creates the file for its owner only, since prompts can be private. SQLite
+/// gives its temporary files the same permissions.
+fn create_private(path: &Path) -> io::Result<()> {
+    if let Some(directory) = path.parent() {
+        fs::create_dir_all(directory)?;
+    }
+    let created = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path);
+    match created {
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
+        _ => Ok(()),
+    }
 }
 
 fn reject_blank(text: &str) -> Result<(), Error> {
@@ -302,16 +302,8 @@ mod tests {
             let library = library();
             let id = library.add(Some("Old"), "old text").unwrap().id;
 
-            let title = Changes {
-                title: Some("New"),
-                ..Changes::default()
-            };
-            library.edit(id, &title).unwrap();
-            let body = Changes {
-                body: Some("new text"),
-                ..Changes::default()
-            };
-            let prompt = library.edit(id, &body).unwrap();
+            library.edit(id, Some("New"), None).unwrap();
+            let prompt = library.edit(id, None, Some("new text")).unwrap();
 
             assert_eq!(prompt.title.as_deref(), Some("New"));
             assert_eq!(prompt.body, "new text");
@@ -321,11 +313,7 @@ mod tests {
         fn removes_the_title_when_given_an_empty_one() {
             let library = library();
             let id = library.add(Some("Old"), "text").unwrap().id;
-            let changes = Changes {
-                title: Some(""),
-                ..Changes::default()
-            };
-            assert_eq!(library.edit(id, &changes).unwrap().title, None);
+            assert_eq!(library.edit(id, Some(""), None).unwrap().title, None);
         }
 
         #[test]
@@ -333,22 +321,20 @@ mod tests {
             let mut library = library();
             let id = library.add(None, "text").unwrap().id;
             copied(&mut library, id, None);
-            let changes = Changes {
-                body: Some("new text"),
-                ..Changes::default()
-            };
-            assert_eq!(library.edit(id, &changes).unwrap().copy_count, 1);
+            assert_eq!(
+                library.edit(id, None, Some("new text")).unwrap().copy_count,
+                1
+            );
         }
 
         #[test]
         fn rejects_blank_text() {
             let library = library();
             let id = library.add(None, "text").unwrap().id;
-            let changes = Changes {
-                body: Some("\n"),
-                ..Changes::default()
-            };
-            assert_eq!(library.edit(id, &changes).unwrap_err().code(), "empty_text");
+            assert_eq!(
+                library.edit(id, None, Some("\n")).unwrap_err().code(),
+                "empty_text"
+            );
             assert_eq!(library.show(id).unwrap().body, "text");
         }
     }
@@ -462,7 +448,7 @@ mod tests {
         let library = library();
         for result in [
             library.show(7),
-            library.edit(7, &Changes::default()),
+            library.edit(7, None, None),
             library.delete(7),
         ] {
             assert_eq!(result.unwrap_err().code(), "not_found");
@@ -496,7 +482,7 @@ mod tests {
 
         for result in [
             library.add(None, "more"),
-            library.edit(id, &Changes::default()),
+            library.edit(id, None, None),
             library.delete(id),
             library.copy(id, None, |_| panic!("the clipboard was set")),
         ] {
