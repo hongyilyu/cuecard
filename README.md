@@ -5,7 +5,8 @@ small window, find a saved prompt, and copy it in a few keystrokes. You can
 also adapt a prompt for one use without changing the original.
 
 **Project status** — Initial Rust workspace. Both binaries currently print
-their name and version. The features below describe the planned MVP.
+their name and version. See the [product roadmap](docs/roadmap.md) for the
+planned MVP and what comes next.
 
 ## Build and run
 

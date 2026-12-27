@@ -1,0 +1,87 @@
+# Cuecard product roadmap
+
+Cuecard is a local prompt library for macOS and Linux. The goal is to find a
+prompt in a few keystrokes, adapt it for the task at hand, and copy it
+without losing the original.
+
+## MVP
+
+### Prompt library
+
+- Manually create, view, edit, and delete prompts stored locally in SQLite.
+- Each prompt has a required plain-text body that supports multiple lines
+  and an optional title. When the title is empty, the first line of the
+  prompt serves as its label.
+
+### Search and ranking
+
+- Fuzzy search matches both titles and prompt text.
+- The library and filtered results use the same order, with the most
+  frequently copied prompts first. Copy count is the only ranking signal.
+- Each successful copy adds one to the original prompt's count, including
+  when copying an edited draft. Browsing, editing, saving, and failed copies
+  leave the count unchanged.
+
+### Desktop window
+
+- A global keyboard shortcut opens a compact, floating GPUI window on
+  macOS and Linux.
+- The left pane contains the search field and prompt list. The right pane
+  shows the selected prompt in a plain-text editor without Markdown rendering.
+- Use the keyboard to search, move through results, edit the selection,
+  copy a prompt, or dismiss the window.
+
+### Drafts and clipboard
+
+Edits stay in memory until you choose **Save**. This lets you tailor a
+prompt for one use without adding another entry to the library.
+
+| Action | Result |
+| --- | --- |
+| **Save** | Update the saved prompt with the current draft. |
+| **Copy** | Copy the current text to the clipboard. On success, count the copy and dismiss the window. The saved text stays unchanged. |
+| **Dismiss** | Discard all unsaved drafts. Reopening the window shows the saved prompts. |
+
+### CLI and architecture
+
+The Rust workspace has two binary crates. The CLI owns the application
+logic, so the MVP needs no separate core crate.
+
+- **`cuecard-cli`** provides the non-interactive `cuecard` command and
+  returns structured JSON. It handles prompt management, SQLite access,
+  search, ranking, and clipboard operations. For a draft, it accepts the
+  text through standard input and uses the saved prompt's ID to count the
+  copy without storing the draft.
+- **`cuecard-gui`** manages the GPUI window, keyboard navigation, selection,
+  and in-memory drafts. It invokes the CLI as a subprocess for all library
+  and clipboard operations.
+
+## Post-MVP
+
+### Agent integration
+
+Provide terminal output that agents can use to find, retrieve, and manage
+prompts. The integration could take the form of a skill file or a
+`cuecard mcp` subcommand that starts a temporary Model Context Protocol
+(MCP) server on demand.
+
+Users could also ask an agent to review their conversation history,
+identify frequently repeated prompts missing from the library, and
+suggest additions.
+
+### Other planned features
+
+- **Raycast extension** — Access Cuecard from Raycast through the existing CLI.
+- **Pinning** — Keep selected prompts within reach regardless of copy count.
+- **Templates** — Fill in variables and placeholders when reusing a prompt.
+- **Sync** — Synchronize prompt libraries across devices.
+
+## Future considerations
+
+Passive prompt capture and automatic prompt history remain open questions.
+First evaluate whether agent-assisted discovery meets the same need.
+
+## Non-goals
+
+Automatic pasting into other applications is out of scope. Cuecard copies
+text to the clipboard. You decide where and when to paste it.
