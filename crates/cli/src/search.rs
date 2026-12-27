@@ -1,0 +1,257 @@
+//! fzf's extended search syntax, matched against a prompt's title and text.
+
+use nucleo_matcher::{
+    Matcher, Utf32Str, chars,
+    pattern::{Atom, AtomKind, CaseMatching, Normalization},
+};
+
+/// Every group must match. A group matches when any of its terms does.
+pub struct Query {
+    groups: Vec<Vec<Atom>>,
+}
+
+/// How well a prompt matched. Greater is better.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Relevance {
+    score: u32,
+    /// Puts a match in the title above an equally good one in the text.
+    title_score: u32,
+}
+
+impl Query {
+    pub fn parse(query: &str) -> Self {
+        let mut groups: Vec<Vec<Atom>> = Vec::new();
+        let mut joins_previous = false;
+        for word in words(query) {
+            if word == "|" && !joins_previous && !groups.is_empty() {
+                joins_previous = true;
+                continue;
+            }
+            // nucleo keeps the backslash when the word has non-ASCII letters.
+            let word = word.replace(r"\ ", " ");
+            let term = Atom::parse(&word, CaseMatching::Smart, Normalization::Smart);
+            // An operator with no word yet is a term still being typed.
+            if !term.needle_text().is_empty() {
+                match groups.last_mut() {
+                    Some(group) if joins_previous => group.push(term),
+                    _ => groups.push(vec![term]),
+                }
+            }
+            joins_previous = false;
+        }
+        Self { groups }
+    }
+
+    /// Returns `None` when the prompt doesn't match.
+    pub fn relevance(
+        &self,
+        matcher: &mut Matcher,
+        title: Option<&str>,
+        body: &str,
+    ) -> Option<Relevance> {
+        let title = characters(title.unwrap_or_default());
+        let body = characters(body);
+        let mut relevance = Relevance::default();
+        for group in &self.groups {
+            // Like fzf, the first term that matches speaks for its group.
+            let (title_score, body_score) = group.iter().find_map(|term| {
+                let title_score = score(term, &title, matcher);
+                let body_score = score(term, &body, matcher);
+                // An exclusion has to hold for both fields.
+                let holds = if term.negative {
+                    title_score.is_some() && body_score.is_some()
+                } else {
+                    title_score.is_some() || body_score.is_some()
+                };
+                holds.then_some((title_score, body_score))
+            })?;
+            relevance.score += u32::from(title_score.max(body_score).unwrap_or_default());
+            relevance.title_score += u32::from(title_score.unwrap_or_default());
+        }
+        Some(relevance)
+    }
+}
+
+fn score(term: &Atom, field: &[char], matcher: &mut Matcher) -> Option<u16> {
+    let field = Utf32Str::Unicode(field);
+    let score = term.score(field, matcher)?;
+    if term.negative || !matches!(term.kind, AtomKind::Fuzzy | AtomKind::Substring) {
+        return Some(score);
+    }
+    // nucleo can settle for scattered letters in a long text, or for the "test" in
+    // "latest" when the word itself comes later. So also score the word at every
+    // place it could end, with the case rules `term.score` left in the matcher.
+    (1..field.len())
+        .filter_map(|end| matcher.postfix_match(field.slice(..end), term.needle_text()))
+        .chain([score])
+        .max()
+}
+
+/// The text in the only form nucleo 0.3.1 matches correctly. Given ASCII bytes,
+/// its case-sensitive `^` and `$` compare against the whole text, so `^Code`
+/// misses "Code review". Given characters, `'word` misses a word at the very end,
+/// which the added newline prevents.
+fn characters(text: &str) -> Vec<char> {
+    chars::graphemes(text).chain(['\n']).collect()
+}
+
+/// Splits on spaces, except those escaped with a backslash.
+fn words(query: &str) -> impl Iterator<Item = &str> {
+    let mut escaped = false;
+    query
+        .split(move |character| {
+            let splits = character == ' ' && !escaped;
+            escaped = character == '\\';
+            splits
+        })
+        .filter(|word| !word.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TITLE: Option<&str> = Some("Code review");
+    const BODY: &str = "List each bug in this diff.\nKeep it short.";
+
+    fn relevance(query: &str, title: Option<&str>, body: &str) -> Option<Relevance> {
+        Query::parse(query).relevance(&mut Matcher::default(), title, body)
+    }
+
+    fn finds(query: &str) -> bool {
+        relevance(query, TITLE, BODY).is_some()
+    }
+
+    #[test]
+    fn empty_query_matches_everything() {
+        assert!(finds(""));
+        assert!(finds("   "));
+    }
+
+    #[test]
+    fn letters_match_in_order_with_gaps() {
+        assert!(finds("cdrvw"));
+        assert!(!finds("wvrdc"));
+    }
+
+    #[test]
+    fn title_and_text_are_both_searched() {
+        assert!(finds("review"));
+        assert!(finds("diff"));
+    }
+
+    #[test]
+    fn words_can_match_in_different_fields() {
+        assert!(finds("review diff"));
+        assert!(!finds("review zzz"));
+    }
+
+    #[test]
+    fn one_word_does_not_span_title_and_text() {
+        assert!(!finds("reviewbug"));
+    }
+
+    #[test]
+    fn uppercase_makes_a_word_case_sensitive() {
+        assert!(finds("code"));
+        assert!(finds("Code"));
+        assert!(!finds("CODE"));
+    }
+
+    #[test]
+    fn plain_letters_match_accented_ones() {
+        assert!(relevance("cafe", None, "Café").is_some());
+    }
+
+    #[test]
+    fn quote_requires_an_exact_substring() {
+        assert!(finds("'review"));
+        assert!(!finds("'cdrvw"));
+    }
+
+    #[test]
+    fn anchors_apply_to_either_field() {
+        assert!(finds("^Code"));
+        assert!(finds("^List"));
+        assert!(finds("review$"));
+        assert!(finds("short.$"));
+        assert!(!finds("^diff"));
+    }
+
+    #[test]
+    fn negation_excludes_a_match_in_either_field() {
+        assert!(!finds("!review"));
+        assert!(!finds("!diff"));
+        assert!(finds("!docker"));
+    }
+
+    #[test]
+    fn bar_matches_either_side() {
+        assert!(finds("docker | diff"));
+        assert!(finds("diff | docker"));
+        assert!(!finds("docker | kafka"));
+        assert!(!finds("diff | docker kafka"));
+    }
+
+    #[test]
+    fn unfinished_operators_do_not_hide_results() {
+        for query in ["!", "^", "'", "$", "diff |", "diff | !", "diff !"] {
+            assert!(finds(query), "{query:?} hid the prompt");
+        }
+    }
+
+    #[test]
+    fn escaped_space_stays_in_the_word() {
+        assert!(finds(r"'this\ diff"));
+        assert!(!finds(r"'diff\ this"));
+        assert!(relevance(r"'café\ menu", None, "The café menu").is_some());
+    }
+
+    #[test]
+    fn whole_words_beat_scattered_letters() {
+        let word = relevance("review this", None, "please review this");
+        let scattered = relevance(
+            "review this",
+            None,
+            "re-read every line within reason, wow, this",
+        );
+        assert!(scattered.is_some());
+        assert!(word > scattered);
+    }
+
+    #[test]
+    fn a_title_match_beats_an_equal_text_match() {
+        let title = relevance("commit", Some("Commit message"), "text");
+        let body = relevance("commit", Some("Notes"), "Commit message");
+        assert!(title > body);
+    }
+
+    #[test]
+    fn a_better_text_match_beats_a_weak_title_match() {
+        let title = relevance("commit", Some("Comma list"), "text");
+        let body = relevance("commit", Some("Notes"), "write a commit message");
+        assert!(title.is_some());
+        assert!(title < body);
+    }
+
+    #[test]
+    fn exact_words_match_at_the_end_of_accented_text() {
+        assert!(relevance("'menu", None, "Café menu").is_some());
+    }
+
+    #[test]
+    fn a_whole_word_beats_the_same_letters_inside_another_word() {
+        let word = relevance("'test", None, "Read the latest change, then write a test");
+        let inside = relevance("'test", None, "Read the latest change");
+        assert!(word > inside);
+    }
+
+    #[test]
+    fn a_whole_word_deep_in_a_long_text_beats_scattered_letters() {
+        let long = format!("{} commit", "come mid it. ".repeat(3_000));
+        let word = relevance("commit", None, &long);
+        let scattered = relevance("commit", None, "come mid it.");
+        assert!(scattered.is_some());
+        assert!(word > scattered);
+    }
+}

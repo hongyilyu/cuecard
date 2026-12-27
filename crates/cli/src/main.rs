@@ -1,3 +1,154 @@
-fn main() {
-    println!("cuecard {}", env!("CARGO_PKG_VERSION"));
+//! The `cuecard` command: the prompt library's storage, search and clipboard.
+
+mod clipboard;
+mod error;
+mod library;
+mod search;
+
+use std::{
+    env,
+    io::{self, Write},
+    path::PathBuf,
+    process::ExitCode,
+};
+
+use clap::{Args, Parser, Subcommand};
+use serde::Serialize;
+use serde_json::json;
+
+use crate::{
+    error::Error,
+    library::{Changes, Library},
+};
+
+/// Manage and copy the prompts in your Cuecard library.
+///
+/// Results are JSON on standard output. Failures are JSON on standard error.
+/// Set CUECARD_DB to a file path to use a different library.
+#[derive(Parser)]
+#[command(name = "cuecard", version)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// List prompts, most copied first, or most relevant first with a query
+    List {
+        /// Keep only prompts matching this fzf search
+        ///
+        /// Words match fuzzily in the title or the text, and all of them must
+        /// match. Use 'word for an exact match, ^word and word$ for the start and
+        /// end, !word to exclude, and a | b for either.
+        #[arg(long, default_value = "", allow_hyphen_values = true)]
+        query: String,
+    },
+    /// Show one prompt
+    Show { id: i64 },
+    /// Save a new prompt, reading its text from standard input
+    Add {
+        #[arg(long, allow_hyphen_values = true)]
+        title: Option<String>,
+    },
+    /// Change a saved prompt's title, text or both
+    Edit {
+        id: i64,
+        #[command(flatten)]
+        changes: EditArgs,
+    },
+    /// Delete a prompt and print what it was
+    Delete { id: i64 },
+    /// Copy a prompt to the clipboard and count the copy
+    Copy {
+        id: i64,
+        /// Copy the text on standard input instead, without saving it
+        #[arg(long)]
+        stdin: bool,
+    },
+    /// Serve the clipboard until something else is copied
+    #[cfg(target_os = "linux")]
+    #[command(name = clipboard::HOLD_COMMAND, hide = true)]
+    HoldClipboard,
+}
+
+#[derive(Args)]
+#[group(required = true, multiple = true)]
+struct EditArgs {
+    /// The new title. A blank one removes it
+    #[arg(long, allow_hyphen_values = true)]
+    title: Option<String>,
+    /// Replace the text with standard input
+    #[arg(long)]
+    stdin: bool,
+}
+
+fn main() -> ExitCode {
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) if !error.use_stderr() => error.exit(),
+        Err(error) => {
+            report("usage", error.to_string().trim_end());
+            return ExitCode::from(2);
+        }
+    };
+    match run(cli.command) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            report(error.code(), &error.to_string());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(command: Command) -> Result<(), Error> {
+    match command {
+        Command::List { query } => print(&open_library()?.list(&query)?),
+        Command::Show { id } => print(&open_library()?.show(id)?),
+        Command::Add { title } => {
+            let body = read_stdin()?;
+            print(&open_library()?.add(title.as_deref(), &body)?)
+        }
+        Command::Edit { id, changes } => {
+            let body = changes.stdin.then(read_stdin).transpose()?;
+            let changes = Changes {
+                title: changes.title.as_deref(),
+                body: body.as_deref(),
+            };
+            print(&open_library()?.edit(id, &changes)?)
+        }
+        Command::Delete { id } => print(&open_library()?.delete(id)?),
+        Command::Copy { id, stdin } => {
+            let draft = stdin.then(read_stdin).transpose()?;
+            print(&open_library()?.copy(id, draft.as_deref(), clipboard::set_text)?)
+        }
+        #[cfg(target_os = "linux")]
+        Command::HoldClipboard => Ok(clipboard::hold()?),
+    }
+}
+
+fn open_library() -> Result<Library, Error> {
+    let path = match env::var_os("CUECARD_DB").filter(|path| !path.is_empty()) {
+        Some(path) => PathBuf::from(path),
+        None => dirs::data_dir()
+            .ok_or(Error::NoDataDirectory)?
+            .join("cuecard/library.sqlite3"),
+    };
+    Library::open(&path)
+}
+
+fn read_stdin() -> Result<String, Error> {
+    io::read_to_string(io::stdin()).map_err(Error::Input)
+}
+
+fn print(value: &impl Serialize) -> Result<(), Error> {
+    let mut stdout = io::stdout().lock();
+    serde_json::to_writer(&mut stdout, value).map_err(|error| Error::Output(error.into()))?;
+    writeln!(stdout).map_err(Error::Output)
+}
+
+fn report(code: &str, message: &str) {
+    let error = json!({ "error": { "code": code, "message": message } });
+    // Nothing is left to tell if standard error is gone too.
+    let _ = writeln!(io::stderr(), "{error}");
 }

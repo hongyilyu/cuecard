@@ -1,0 +1,42 @@
+use std::io;
+
+use crate::clipboard::ClipboardError;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("no prompt has the ID {0}")]
+    NotFound(i64),
+    #[error("the prompt text is empty")]
+    EmptyText,
+    #[error("couldn't read the text from standard input: {0}")]
+    Input(#[source] io::Error),
+    #[error("couldn't copy to the clipboard: {0}")]
+    Clipboard(#[from] ClipboardError),
+    #[error("couldn't find a data directory for the library; set CUECARD_DB to a file path")]
+    NoDataDirectory,
+    #[error("couldn't create the library's directory: {0}")]
+    CreateDirectory(#[source] io::Error),
+    #[error("this library was saved by a newer version of Cuecard")]
+    NewerLibrary,
+    #[error("the library failed: {0}")]
+    Library(#[from] rusqlite::Error),
+    #[error("couldn't write the result: {0}")]
+    Output(#[source] io::Error),
+}
+
+impl Error {
+    /// The stable name callers match on. The message can change, this can't.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotFound(_) => "not_found",
+            Self::EmptyText => "empty_text",
+            Self::Input(_) => "invalid_input",
+            Self::Clipboard(_) => "clipboard",
+            Self::NoDataDirectory
+            | Self::CreateDirectory(_)
+            | Self::NewerLibrary
+            | Self::Library(_) => "library",
+            Self::Output(_) => "output",
+        }
+    }
+}
