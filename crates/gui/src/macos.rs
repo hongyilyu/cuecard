@@ -12,7 +12,7 @@ use objc2_foundation::{NSNumber, ns_string};
 
 use crate::launcher::{Copy, Dismiss, NewPrompt, Save};
 
-actions!(cuecard, [Hide, Quit]);
+actions!(cuecard, [Open, Hide, Quit]);
 
 /// Calls `on_press` for each press of ⌃⌥P in any app, until the result is dropped.
 pub fn register_shortcut(
@@ -31,15 +31,19 @@ pub fn register_shortcut(
     Ok(manager)
 }
 
-pub fn set_menus(cx: &mut App) {
+/// `show` brings up the window. Without one, it is the only item that can.
+pub fn set_menus(show: impl Fn() + 'static, cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("cmd-q", Quit, None),
     ]);
+    cx.on_action(move |_: &Open, _| show());
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.set_menus([
         Menu::new("Cuecard").items([
+            MenuItem::action("Open Cuecard", Open),
+            MenuItem::separator(),
             MenuItem::action("Hide Cuecard", Hide),
             MenuItem::separator(),
             MenuItem::action("Quit Cuecard", Quit),

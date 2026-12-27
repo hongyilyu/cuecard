@@ -5,10 +5,11 @@ cd "$(dirname "$0")/.."
 
 cargo build --release --workspace --locked
 app=target/Cuecard.app
+version=$(cargo pkgid -p cuecard-gui | sed 's/.*[@#]//')
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp target/release/cuecard target/release/cuecard-gui "$app/Contents/MacOS/"
-cat >"$app/Contents/Info.plist" <<'PLIST'
+cat >"$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -17,7 +18,7 @@ cat >"$app/Contents/Info.plist" <<'PLIST'
   <key>CFBundleIdentifier</key><string>io.github.hongyilyu.cuecard</string>
   <key>CFBundleName</key><string>Cuecard</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>

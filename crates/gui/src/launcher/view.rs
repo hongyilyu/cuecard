@@ -1,12 +1,12 @@
 //! How the window looks.
 
 use gpui::{
-    AnyElement, App, Context, Entity, Focusable, FontWeight, IntoElement, MouseButton, Render,
-    Role, SharedString, Stateful, Window, div, prelude::*, px, svg, uniform_list,
+    AnyElement, App, ClickEvent, Context, Entity, Focusable, FontWeight, IntoElement, MouseButton,
+    Render, Role, SharedString, Stateful, Window, div, prelude::*, px, svg, uniform_list,
 };
 use gpui_base::input::{Input, InputBaseState, InputEditorStyle, InputModeKind, Textarea};
 
-use super::{Card, Copy, Delete, Dismiss, Launcher, NewPrompt, Save};
+use super::{Card, ConfirmDelete, Copy, Delete, Dismiss, Launcher, NewPrompt, Save};
 use crate::{
     frame,
     theme::{PLUS, Palette, SEARCH, TRASH},
@@ -24,12 +24,17 @@ impl Render for Launcher {
 
         let content = div()
             .id("launcher")
-            .key_context("Launcher")
+            .key_context(if self.confirming_delete {
+                "Launcher Confirming"
+            } else {
+                "Launcher"
+            })
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::new_prompt))
             .on_action(cx.listener(Self::delete))
+            .on_action(cx.listener(Self::confirm_delete))
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::edit_search))
@@ -97,7 +102,13 @@ impl Launcher {
                     .px(px(15.))
                     .text_size(px(14.))
                     .child(icon(SEARCH, palette))
-                    .child(div().flex_1().child(Input::new(&self.search))),
+                    .child(
+                        div()
+                            .flex_1()
+                            // Selecting text here must not drag the window along.
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(Input::new(&self.search)),
+                    ),
             )
             .child(
                 div()
@@ -122,12 +133,14 @@ impl Launcher {
                     &prompt.body,
                     prompt.title.is_none().then_some(&prompt.label),
                 ),
-                Some(prompt.copy_count.to_string()),
+                Some(prompt.copy_count)
+                    .filter(|copies| *copies > 0)
+                    .map(|copies| copies.to_string()),
             ),
             None => (
                 "new".to_owned(),
                 "New prompt".to_owned(),
-                snippet(&self.draft(card).text, None),
+                snippet(&self.content(card).1, None),
                 None,
             ),
         };
@@ -182,16 +195,17 @@ impl Launcher {
                             .child(snippet),
                     ),
             )
-            .on_click(
-                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                    if this.selected != Some(card) {
-                        this.select(Some(card), window, cx);
-                    }
-                    if event.click_count() == 2 {
-                        this.copy(&Copy, window, cx);
-                    }
-                }),
-            )
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if this.selected != Some(card) {
+                    this.pick(card, window, cx);
+                }
+                // So that the arrow keys and Enter go on from here.
+                this.search
+                    .update(cx, |search, cx| search.focus(window, cx));
+                if event.click_count() == 2 {
+                    this.copy(&Copy, window, cx);
+                }
+            }))
             .into_any_element()
     }
 
@@ -201,13 +215,15 @@ impl Launcher {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let corners = frame::window_corners(window);
         div()
             .flex_1()
             .min_w_0()
             .flex()
             .flex_col()
             .bg(palette.page)
-            .rounded_r(frame::inner_corner(window))
+            .rounded_tr(corners.top_right)
+            .rounded_br(corners.bottom_right)
             .child(
                 frame::draggable(div().id("page-bar"))
                     .h(px(46.))
@@ -271,7 +287,8 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let footer = div()
-            .h(px(44.))
+            .min_h(px(44.))
+            .py(px(5.))
             .flex_none()
             .flex()
             .items_center()
@@ -284,21 +301,24 @@ impl Launcher {
 
         if self.confirming_delete {
             return footer
-                .child(status("Delete this prompt for good?".into()))
+                .child(status("Delete for good?".into()))
                 .child(button("cancel-delete", "Cancel", "Esc", palette).on_click(
                     cx.listener(|this, _, window, cx| this.dismiss(&Dismiss, window, cx)),
                 ))
                 .child(
-                    button("confirm-delete", "Delete", &delete_keys(), palette)
+                    button("confirm-delete", "Delete", "↵", palette)
                         .text_color(palette.red)
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.delete(&Delete, window, cx)),
-                        ),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.confirm_delete(&ConfirmDelete, window, cx)
+                        })),
                 );
         }
 
         let status = if let Some(failure) = &self.failure {
-            status(failure.clone().into()).text_color(palette.red)
+            status(failure.clone().into())
+                .whitespace_normal()
+                .line_clamp(3)
+                .text_color(palette.red)
         } else if let Some(card) = self.selected.filter(|card| self.drafts.contains_key(card)) {
             let edited = match card {
                 Card::New => "Not saved",
@@ -329,7 +349,13 @@ impl Launcher {
             .when(self.copyable().is_some(), |footer| {
                 footer.child(
                     button("copy", "Copy", &copy_keys, palette)
-                        .on_click(cx.listener(|this, _, window, cx| this.copy(&Copy, window, cx))),
+                        // Saving or deleting can put this button under the mouse, and the
+                        // second click of a double-click wasn't meant for it.
+                        .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                            if event.click_count() == 1 {
+                                this.copy(&Copy, window, cx);
+                            }
+                        })),
                 )
             })
     }
@@ -440,14 +466,6 @@ fn keys(key: &str) -> String {
         format!("⌘{key}")
     } else {
         format!("Ctrl {key}")
-    }
-}
-
-fn delete_keys() -> String {
-    if cfg!(target_os = "macos") {
-        "⇧⌘⌫".to_owned()
-    } else {
-        "Ctrl Shift ⌫".to_owned()
     }
 }
 

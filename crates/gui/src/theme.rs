@@ -3,9 +3,10 @@
 use std::borrow::Cow;
 
 use gpui::{App, AssetSource, Hsla, SharedString, WindowAppearance, black, hsla, rgba, white};
+use gpui_base::{ColorTokens, Theme};
 
-/// Two shades of ink on a see-through sheet. Amber is kept for text that differs
-/// from what is saved.
+/// Shades of ink on a see-through sheet. Amber marks the caret, the selection and
+/// text that isn't saved.
 #[derive(Clone, Copy)]
 pub struct Palette {
     pub sheet: Hsla,
@@ -59,6 +60,14 @@ impl Palette {
             },
         }
     }
+}
+
+/// Matches the text fields' scrollbar to the window.
+pub fn apply(appearance: WindowAppearance, cx: &mut App) {
+    Theme::global_mut(cx).tokens.colors = match appearance {
+        WindowAppearance::Dark | WindowAppearance::VibrantDark => ColorTokens::dark(),
+        WindowAppearance::Light | WindowAppearance::VibrantLight => ColorTokens::light(),
+    };
 }
 
 /// The system's own font on macOS. Linux has no such name for it, and gpui's

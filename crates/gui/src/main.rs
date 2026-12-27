@@ -8,19 +8,20 @@ mod launcher;
 mod macos;
 mod theme;
 
-use std::{io, process::ExitCode, sync::Arc};
+use std::{env, io, process::ExitCode, sync::Arc};
 
 use futures::{
     StreamExt,
     channel::mpsc::{UnboundedReceiver, unbounded},
 };
 use gpui::{
-    App, AppContext, AsyncApp, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
-    WindowDecorations, WindowHandle, WindowOptions, px, size,
+    App, AppContext, AsyncApp, Bounds, Pixels, Size, TitlebarOptions, WindowBackgroundAppearance,
+    WindowBounds, WindowDecorations, WindowHandle, WindowOptions, px,
 };
 
 use crate::{
     cli::Cli,
+    instance::Instance,
     launcher::{Answer, Launcher, Request, Session},
     theme::Icons,
 };
@@ -36,12 +37,23 @@ fn main() -> ExitCode {
 }
 
 fn start() -> io::Result<()> {
+    // gpui would keep running without ever showing a window.
+    if cfg!(target_os = "linux")
+        && ["WAYLAND_DISPLAY", "DISPLAY"]
+            .iter()
+            .all(|name| env::var_os(name).is_none_or(|value| value.is_empty()))
+    {
+        return Err(io::Error::other("there is no desktop to open a window on"));
+    }
     let (requests, incoming) = unbounded();
     // macOS has no runtime directory, and it empties the temporary one.
     let directory = dirs::runtime_dir()
         .or_else(dirs::data_dir)
         .ok_or_else(|| io::Error::other("you have no home directory"))?
-        .join("cuecard");
+        .join("cuecard/app");
+    let Some(instance) = Instance::claim(&directory)? else {
+        return Ok(());
+    };
     let toggle = {
         let requests = requests.clone();
         move || {
@@ -49,23 +61,27 @@ fn start() -> io::Result<()> {
             let _ = requests.unbounded_send(Request::Toggle);
         }
     };
-    let Some(running) = instance::claim(&directory, toggle.clone())? else {
-        return Ok(());
-    };
-
     let app = gpui_platform::application().with_assets(Icons);
-    // Clicking the Dock icon.
-    app.on_reopen(move |_| {
+    let show = move || {
         let _ = requests.unbounded_send(Request::Show);
+    };
+    // Clicking the Dock icon.
+    app.on_reopen({
+        let show = show.clone();
+        move |_| show()
     });
     app.run(move |cx: &mut App| {
         gpui_base::init(cx);
         launcher::bind_keys(cx);
+        // Not any earlier: gpui sets itself up on the promise that it has the only thread.
+        if let Err(error) = instance.listen(toggle.clone()) {
+            eprintln!("Cuecard won't notice when it is started again: {error}");
+        }
         #[cfg_attr(not(target_os = "macos"), expect(unused_mut))]
         let mut session = Session::default();
         #[cfg(target_os = "macos")]
         let shortcut = {
-            macos::set_menus(cx);
+            macos::set_menus(show, cx);
             // Gives the keyboard back to the app you came from.
             cx.on_window_closed(|cx, _| cx.hide()).detach();
             let shortcut = macos::register_shortcut(toggle);
@@ -75,7 +91,7 @@ fn start() -> io::Result<()> {
             shortcut
         };
         cx.spawn(async move |cx| {
-            let _running = running;
+            let _instance = instance;
             #[cfg(target_os = "macos")]
             let _shortcut = shortcut;
             serve(incoming, session, cx).await;
@@ -93,7 +109,7 @@ async fn serve(mut requests: UnboundedReceiver<Request>, session: Session, cx: &
     loop {
         if let Some(session) = next.take() {
             let library = library.clone();
-            let options = cx.update(|cx| window_options(cx));
+            let options = cx.update(|cx| window_options(session.size, cx));
             let opened = cx
                 .open_window(options, move |window, cx| {
                     #[cfg(target_os = "macos")]
@@ -134,13 +150,14 @@ async fn serve(mut requests: UnboundedReceiver<Request>, session: Session, cx: &
     }
 }
 
-fn window_options(cx: &App) -> WindowOptions {
+fn window_options(size: Option<Size<Pixels>>, cx: &App) -> WindowOptions {
     let display = active_display();
-    let bounds = Bounds::centered(display, size(px(780.), px(500.)), cx);
+    let size = size.unwrap_or(gpui::size(px(780.), px(500.)));
+    let bounds = Bounds::centered(display, size, cx);
     WindowOptions {
         display_id: display,
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(580.), px(320.))),
+        window_min_size: Some(gpui::size(px(640.), px(320.))),
         titlebar: Some(TitlebarOptions {
             title: Some("Cuecard".into()),
             appears_transparent: true,

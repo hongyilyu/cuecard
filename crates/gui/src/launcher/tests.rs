@@ -76,8 +76,15 @@ impl Library for FakeLibrary {
         Ok(added)
     }
 
-    fn edit(&self, id: i64, title: &str, body: &str) -> Result<Prompt, Error> {
-        self.change(id, |saved| *saved = prompt(id, title, body))
+    fn edit(&self, id: i64, title: Option<&str>, body: Option<&str>) -> Result<Prompt, Error> {
+        self.change(id, |saved| {
+            let old_title = saved.title.clone().unwrap_or_default();
+            *saved = prompt(
+                id,
+                title.unwrap_or(&old_title),
+                body.unwrap_or(&saved.body.clone()),
+            );
+        })
     }
 
     fn delete(&self, id: i64) -> Result<Prompt, Error> {
@@ -106,12 +113,20 @@ fn open(
     library: Arc<FakeLibrary>,
     cx: &mut TestAppContext,
 ) -> (Entity<Launcher>, &mut VisualTestContext) {
+    open_with(Session::default(), library, cx)
+}
+
+fn open_with(
+    session: Session,
+    library: Arc<FakeLibrary>,
+    cx: &mut TestAppContext,
+) -> (Entity<Launcher>, &mut VisualTestContext) {
     cx.update(|cx| {
         gpui_base::init(cx);
         bind_keys(cx);
     });
     let (launcher, cx) =
-        cx.add_window_view(|window, cx| Launcher::new(library, Session::default(), window, cx));
+        cx.add_window_view(|window, cx| Launcher::new(library, session, window, cx));
     cx.run_until_parked();
     (launcher, cx)
 }
@@ -261,6 +276,32 @@ mod search {
     }
 
     #[gpui::test]
+    fn leaves_a_new_prompt_you_started_meanwhile(cx: &mut TestAppContext) {
+        let (launcher, cx) = open(FakeLibrary::with(PROMPTS), cx);
+
+        press_without_waiting("c", cx);
+        cx.update(|window, cx| window.dispatch_action(Box::new(NewPrompt), cx));
+        cx.run_until_parked();
+        cx.simulate_input("Say hello.");
+
+        assert_eq!(page(&launcher, cx), ("".into(), "Say hello.".into()));
+    }
+
+    #[gpui::test]
+    fn has_the_keyboard_after_a_click_on_a_prompt(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (launcher, cx) = open(library.clone(), cx);
+        press("tab tab", cx);
+
+        let second_row = gpui::point(gpui::px(100.), gpui::px(46. + 75.));
+        cx.simulate_click(second_row, Default::default());
+        assert_eq!(page(&launcher, cx).0, "Commit");
+        press("down enter", cx);
+
+        assert_eq!(library.copied(), [(3, "Explain this error.".into())]);
+    }
+
+    #[gpui::test]
     fn arrows_move_through_the_list_and_stop_at_its_ends(cx: &mut TestAppContext) {
         let (launcher, cx) = open(FakeLibrary::with(PROMPTS), cx);
 
@@ -309,6 +350,107 @@ mod drafts {
 
         assert!(!is_open(cx));
         assert_eq!(library.bodies()[0], "Find bugs.");
+    }
+}
+
+mod replacement_window {
+    use super::*;
+
+    #[gpui::test]
+    fn picks_up_where_the_old_one_was(cx: &mut TestAppContext) {
+        let card = Card::Saved(2);
+        let draft = Draft {
+            text: Some("Write a short message.".into()),
+            ..Default::default()
+        };
+        let session = Session {
+            query: "message".into(),
+            place: Some(Place {
+                card,
+                caret: Some((Field::Text, 8..8)),
+            }),
+            drafts: HashMap::from([(card, draft)]),
+            ..Default::default()
+        };
+        let (launcher, cx) = open_with(session, FakeLibrary::with(PROMPTS), cx);
+
+        cx.simulate_input("very ");
+
+        assert_eq!(labels(&launcher, cx), ["Commit"]);
+        assert_eq!(page(&launcher, cx).1, "Write a very short message.");
+    }
+
+    #[gpui::test]
+    fn picks_up_in_the_title_too(cx: &mut TestAppContext) {
+        let session = Session {
+            place: Some(Place {
+                card: Card::Saved(2),
+                caret: Some((Field::Title, 6..6)),
+            }),
+            ..Default::default()
+        };
+        let (launcher, cx) = open_with(session, FakeLibrary::with(PROMPTS), cx);
+
+        cx.simulate_input("s");
+
+        assert_eq!(page(&launcher, cx).0, "Commits");
+    }
+}
+
+mod changes_made_elsewhere {
+    use super::*;
+
+    /// Goes to another app, where something changes the library, and comes back.
+    fn meanwhile(cx: &mut VisualTestContext, change: impl FnOnce()) {
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        cx.deactivate_window();
+        change();
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn show_when_you_come_back(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (launcher, cx) = open(library.clone(), cx);
+        press("down", cx);
+
+        meanwhile(cx, || {
+            library.edit(2, None, Some("New text.")).unwrap();
+        });
+
+        assert_eq!(page(&launcher, cx), ("Commit".into(), "New text.".into()));
+    }
+
+    #[gpui::test]
+    fn survive_saving_another_part_of_the_prompt(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (_, cx) = open(library.clone(), cx);
+        press("tab !", cx);
+
+        meanwhile(cx, || {
+            library.edit(1, None, Some("New text.")).unwrap();
+        });
+        press("primary-s", cx);
+
+        let saved = library.prompts.lock().unwrap()[0].clone();
+        assert_eq!(saved.title.as_deref(), Some("Review!"));
+        assert_eq!(saved.body, "New text.");
+    }
+
+    #[gpui::test]
+    fn leave_your_draft_alone(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (launcher, cx) = open(library.clone(), cx);
+        press("tab tab x", cx);
+
+        meanwhile(cx, || {
+            library.edit(1, None, Some("New text.")).unwrap();
+        });
+        press("y", cx);
+
+        assert_eq!(page(&launcher, cx).1, "xyFind bugs.");
     }
 }
 
@@ -386,6 +528,8 @@ mod save {
             failure(&launcher, cx).as_deref(),
             Some("Couldn't save: the disk is full")
         );
+        press("primary-f down", cx);
+        assert_eq!(failure(&launcher, cx), None);
     }
 }
 
@@ -428,7 +572,6 @@ mod toggle {
         let (launcher, cx) = open(FakeLibrary::with(PROMPTS), cx);
         cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
-        cx.executor().advance_clock(Focus::SETTLING);
         (launcher, cx)
     }
 
@@ -439,7 +582,7 @@ mod toggle {
     }
 
     #[gpui::test]
-    fn dismisses_a_window_in_use(cx: &mut TestAppContext) {
+    fn dismisses_a_window_in_front(cx: &mut TestAppContext) {
         let (launcher, cx) = open_in_front(cx);
 
         toggle(&launcher, cx);
@@ -451,7 +594,6 @@ mod toggle {
     fn brings_back_a_window_behind_others(cx: &mut TestAppContext) {
         let (launcher, cx) = open_in_front(cx);
         cx.deactivate_window();
-        cx.executor().advance_clock(Focus::SETTLING);
 
         toggle(&launcher, cx);
 
@@ -460,13 +602,14 @@ mod toggle {
     }
 
     #[gpui::test]
-    fn sees_through_the_moment_the_shortcut_itself_takes_the_keyboard(cx: &mut TestAppContext) {
+    fn leaves_unsaved_text_alone(cx: &mut TestAppContext) {
         let (launcher, cx) = open_in_front(cx);
-        cx.deactivate_window();
 
+        press("tab tab x", cx);
         toggle(&launcher, cx);
 
-        assert!(!is_open(cx));
+        assert!(is_open(cx));
+        assert!(has_drafts(&launcher, cx));
     }
 }
 
@@ -474,16 +617,39 @@ mod delete {
     use super::*;
 
     #[gpui::test]
-    fn needs_a_second_press_and_moves_on_to_the_next_prompt(cx: &mut TestAppContext) {
+    fn asks_and_moves_on_to_the_next_prompt(cx: &mut TestAppContext) {
         let library = FakeLibrary::with(PROMPTS);
         let (launcher, cx) = open(library.clone(), cx);
 
         press("primary-shift-backspace", cx);
         assert_eq!(library.bodies().len(), 3);
-        press("primary-shift-backspace", cx);
+        press("enter", cx);
 
         assert_eq!(labels(&launcher, cx), ["Commit", "Explain this error."]);
         assert_eq!(page(&launcher, cx).0, "Commit");
+        assert_eq!(library.copied(), []);
+    }
+
+    #[gpui::test]
+    fn is_not_confirmed_by_holding_the_keys_down(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (_, cx) = open(library.clone(), cx);
+
+        for _ in 0..10 {
+            press("primary-shift-backspace", cx);
+        }
+
+        assert_eq!(library.bodies().len(), 3);
+    }
+
+    #[gpui::test]
+    fn takes_enter_as_yes_in_the_text_too(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (_, cx) = open(library.clone(), cx);
+
+        press("tab tab primary-shift-backspace enter", cx);
+
+        assert_eq!(library.bodies().len(), 2);
     }
 
     #[gpui::test]
@@ -493,9 +659,33 @@ mod delete {
 
         press("primary-shift-backspace escape", cx);
         assert!(is_open(cx));
-        press("primary-shift-backspace", cx);
+        press("enter", cx);
 
         assert_eq!(library.bodies().len(), 3);
+        assert_eq!(library.copied().len(), 1);
+    }
+
+    #[gpui::test]
+    fn asks_again_about_another_prompt(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (_, cx) = open(library.clone(), cx);
+
+        press("primary-shift-backspace down enter", cx);
+
+        assert_eq!(library.bodies().len(), 3);
+    }
+
+    #[gpui::test]
+    fn leaves_the_keyboard_working_when_it_was_the_last_prompt(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(&PROMPTS[..1]);
+        let (_, cx) = open(library.clone(), cx);
+
+        press("tab tab primary-shift-backspace enter", cx);
+        press("primary-n", cx);
+        cx.simulate_input("Say hello.");
+        press("primary-s", cx);
+
+        assert_eq!(library.bodies(), ["Say hello."]);
     }
 
     #[gpui::test]

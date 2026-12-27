@@ -10,8 +10,8 @@ description = "Desktop prompt launcher for Cuecard"
 dirs = "7.0.0"
 futures = "0.3.33"
 gpui = "=0.3.0"
-# The text fields. It pins the same gpui.
-gpui-base = "1.1.0"
+# The text fields. Each release works with only one version of gpui.
+gpui-base = "=1.1.0"
 # Compiling shaders at startup instead of build time spares Mac users Xcode's Metal toolchain.
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
 serde = { version = "1.0.230", features = ["derive"] }

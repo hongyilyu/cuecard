@@ -4,19 +4,13 @@
 mod tests;
 mod view;
 
-use std::{
-    collections::HashMap,
-    iter, mem,
-    ops::Range,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, iter, mem, ops::Range, sync::Arc, time::Duration};
 
 use gpui::{
-    App, AppContext, Context, Entity, Focusable, KeyBinding, ScrollStrategy, SharedString,
-    Subscription, Task, UniformListScrollHandle, Window, actions,
+    App, AppContext, Context, Entity, Focusable, KeyBinding, Pixels, Role, ScrollStrategy,
+    SharedString, Size, Subscription, Task, UniformListScrollHandle, Window, actions,
 };
-use gpui_base::input::{InputEvent, InputState, TextareaState};
+use gpui_base::input::{InputAccessibility, InputEvent, InputState, TextareaState};
 
 use crate::{
     cli::{Error, Library, Prompt},
@@ -31,6 +25,7 @@ actions!(
         Save,
         NewPrompt,
         Delete,
+        ConfirmDelete,
         SelectPrevious,
         SelectNext,
         EditSearch,
@@ -52,19 +47,16 @@ macro_rules! primary {
 
 /// Call after `gpui_base::init`: of two bindings for the same place, the later wins.
 pub fn bind_keys(cx: &mut App) {
-    // The text fields have their own idea of some of these keys, so they need to
-    // be told as well.
-    for context in ["Launcher", "Launcher > Input"] {
-        cx.bind_keys([
-            KeyBinding::new("escape", Dismiss, Some(context)),
-            KeyBinding::new(primary!("w"), Dismiss, Some(context)),
-            KeyBinding::new(primary!("enter"), Copy, Some(context)),
-            KeyBinding::new(primary!("s"), Save, Some(context)),
-            KeyBinding::new(primary!("n"), NewPrompt, Some(context)),
-            KeyBinding::new(primary!("shift-backspace"), Delete, Some(context)),
-            KeyBinding::new(primary!("f"), EditSearch, Some(context)),
-        ]);
-    }
+    cx.bind_keys([
+        KeyBinding::new("escape", Dismiss, Some("Launcher")),
+        KeyBinding::new(primary!("w"), Dismiss, Some("Launcher")),
+        KeyBinding::new(primary!("enter"), Copy, Some("Launcher")),
+        KeyBinding::new(primary!("s"), Save, Some("Launcher")),
+        KeyBinding::new(primary!("n"), NewPrompt, Some("Launcher")),
+        KeyBinding::new(primary!("shift-backspace"), Delete, Some("Launcher")),
+        KeyBinding::new(primary!("f"), EditSearch, Some("Launcher")),
+    ]);
+    // Keys the text fields would otherwise use themselves.
     cx.bind_keys([
         KeyBinding::new("enter", Copy, Some("Search > Input")),
         KeyBinding::new("up", SelectPrevious, Some("Search > Input")),
@@ -74,6 +66,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("down", EditText, Some("Title > Input")),
         KeyBinding::new("tab", EditText, Some("Title > Input")),
         KeyBinding::new("shift-tab", EditSearch, Some("Title > Input")),
+        // Last, so that it wins over what Enter does in a field.
+        KeyBinding::new("enter", ConfirmDelete, Some("Confirming")),
+        KeyBinding::new("enter", ConfirmDelete, Some("Confirming > Input")),
+        #[cfg(target_os = "linux")]
+        KeyBinding::new("ctrl-shift-z", gpui_base::input::Redo, Some("Input")),
     ]);
 }
 
@@ -85,27 +82,25 @@ enum Card {
     Saved(i64),
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// What you changed, and only that: saving a new title must not bring back text
+/// that has been changed elsewhere since.
+#[derive(Debug, Default, PartialEq, Eq)]
 struct Draft {
-    title: String,
-    text: String,
+    title: Option<String>,
+    text: Option<String>,
 }
 
 impl Draft {
-    fn of(prompt: &Prompt) -> Self {
-        Self {
-            title: prompt.title.clone().unwrap_or_default(),
-            text: prompt.body.clone(),
-        }
-    }
-
-    /// Whether saving this would leave `prompt` as it is.
-    fn matches(&self, prompt: &Prompt) -> bool {
-        self.title.trim() == prompt.title.as_deref().unwrap_or_default() && self.text == prompt.body
-    }
-
-    fn is_blank(&self) -> bool {
-        self.title.trim().is_empty() && self.text.trim().is_empty()
+    /// Drops what is already saved. `None` means nothing is left.
+    fn unsaved(self, saved: Option<&Prompt>) -> Option<Self> {
+        let (title, text) = saved.map_or(("", ""), |prompt| {
+            (prompt.title.as_deref().unwrap_or_default(), &prompt.body)
+        });
+        let draft = Self {
+            title: self.title.filter(|new| new.trim() != title),
+            text: self.text.filter(|new| new != text),
+        };
+        (draft != Self::default()).then_some(draft)
     }
 }
 
@@ -113,7 +108,7 @@ impl Draft {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Request {
     Show,
-    /// Dismiss the window if it is in use, or else show it.
+    /// Dismiss the window if it is in front with nothing unsaved, or else show it.
     Toggle,
 }
 
@@ -127,6 +122,7 @@ pub enum Answer {
 #[derive(Default)]
 pub struct Session {
     pub notice: Option<String>,
+    pub size: Option<Size<Pixels>>,
     query: String,
     place: Option<Place>,
     drafts: HashMap<Card, Draft>,
@@ -135,35 +131,14 @@ pub struct Session {
 /// Where you were in the previous window.
 struct Place {
     card: Card,
-    /// The selection in the text, if that is where you were typing.
-    caret: Option<Range<usize>>,
+    /// The field you were typing in and what was selected there. `None` is the search.
+    caret: Option<(Field, Range<usize>)>,
 }
 
-/// Whether the window has the keyboard, leaving out the last moment. On X11 a
-/// desktop's shortcut takes the keyboard from the window in use, or seems to give
-/// it to the one under the mouse, right before it runs its command.
-#[derive(Default)]
-struct Focus {
-    active: bool,
-    before: bool,
-    changed: Option<Instant>,
-}
-
-impl Focus {
-    const SETTLING: Duration = Duration::from_millis(300);
-
-    fn is_active(&self, now: Instant) -> bool {
-        match self.changed {
-            Some(changed) if now - changed < Self::SETTLING => self.before,
-            _ => self.active,
-        }
-    }
-
-    fn set(&mut self, active: bool, now: Instant) {
-        self.before = self.is_active(now);
-        self.active = active;
-        self.changed = Some(now);
-    }
+#[derive(Clone, Copy)]
+enum Field {
+    Title,
+    Text,
 }
 
 pub struct Launcher {
@@ -181,13 +156,16 @@ pub struct Launcher {
     confirming_delete: bool,
     /// The search in progress. Replacing it drops the older search's results.
     searching: Option<Task<()>>,
+    /// What it finds shouldn't move the selection.
+    stay: bool,
     /// Enter was pressed before the search it was meant for had finished.
     copy_when_found: bool,
     /// The save, copy or deletion in progress. There is only ever one.
     working: Option<Task<()>>,
     /// The window was dismissed before that was done.
     dismiss_when_done: bool,
-    focus: Focus,
+    /// The window isn't in front, so the library can change unseen.
+    behind: bool,
     font: SharedString,
     list: UniformListScrollHandle,
     _subscriptions: [Subscription; 5],
@@ -202,26 +180,47 @@ impl Launcher {
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search prompts"));
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
-        let text = cx.new(|cx| TextareaState::new(window, cx).placeholder("Write a prompt"));
+        let text = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("Write a prompt")
+                // Undo goes back to the last pause instead of the very start.
+                .undo_group_interval(Duration::from_millis(500))
+        });
         search.update(cx, |search, cx| {
+            search.set_accessibility(accessibility(Role::SearchInput, "Search prompts"));
             search.set_value(session.query, window, cx);
             search.focus(window, cx);
+        });
+        title.update(cx, |title, _| {
+            title.set_accessibility(accessibility(Role::TextInput, "Title"));
+        });
+        text.update(cx, |text, _| {
+            text.set_accessibility(accessibility(Role::MultilineTextInput, "Prompt text"));
         });
 
         let subscriptions = [
             cx.subscribe_in(&search, window, |this, _, event, window, cx| {
                 if matches!(event, InputEvent::Change) {
+                    this.failure = None;
                     this.find(None, window, cx);
                 }
             }),
             cx.subscribe(&title, |this, _, event, cx| this.edited(event, cx)),
             cx.subscribe(&text, |this, _, event, cx| this.edited(event, cx)),
-            cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
+            cx.observe_window_appearance(window, |_, window, cx| {
+                theme::apply(window.appearance(), cx);
+                cx.notify();
+            }),
             cx.observe_window_activation(window, |this, window, cx| {
-                let now = cx.background_executor().now();
-                this.focus.set(window.is_window_active(), now);
+                if !window.is_window_active() {
+                    this.behind = true;
+                } else if mem::take(&mut this.behind) {
+                    this.find(None, window, cx);
+                    this.stay = true;
+                }
             }),
         ];
+        theme::apply(window.appearance(), cx);
         // For a desktop that draws its own title bar with a close button.
         let this = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
@@ -239,13 +238,11 @@ impl Launcher {
             failure: None,
             confirming_delete: false,
             searching: None,
+            stay: false,
             copy_when_found: false,
             working: None,
             dismiss_when_done: false,
-            focus: Focus {
-                active: window.is_window_active(),
-                ..Default::default()
-            },
+            behind: false,
             font: theme::font(cx),
             list: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
@@ -261,22 +258,28 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Answer {
-        let in_use = self.focus.is_active(cx.background_executor().now());
-        if request == Request::Toggle && in_use {
-            if self.may_close() {
-                window.remove_window();
+        let in_front = window.is_window_active();
+        if request == Request::Toggle && in_front {
+            // Some desktops repeat a shortcut that is held down, which is no reason
+            // to lose text.
+            if self.drafts.is_empty() {
+                self.dismiss(&Dismiss, window, cx);
             }
             return Answer::Done;
         }
         // Wayland lets a new window take the keyboard, but not an old one.
-        if cx.compositor_name() == "Wayland" && !in_use && self.working.is_none() {
-            let text = self.text.read(cx);
-            let caret = text
-                .focus_handle(cx)
-                .is_focused(window)
-                .then(|| text.selected_range());
+        if cx.compositor_name() == "Wayland" && !in_front && self.working.is_none() {
+            let (title, text) = (self.title.read(cx), self.text.read(cx));
+            let caret = if title.focus_handle(cx).is_focused(window) {
+                Some((Field::Title, title.selected_range()))
+            } else if text.focus_handle(cx).is_focused(window) {
+                Some((Field::Text, text.selected_range()))
+            } else {
+                None
+            };
             return Answer::Replace(Session {
                 notice: None,
+                size: Some(window.window_bounds().get_bounds().size),
                 query: self.search.read(cx).value().to_string(),
                 place: self.selected.map(|card| Place { card, caret }),
                 drafts: mem::take(&mut self.drafts),
@@ -293,7 +296,7 @@ impl Launcher {
         let library = self.library.clone();
         let search = cx.background_spawn(async move { library.list(&query) });
         self.copy_when_found = false;
-        self.failure = None;
+        self.stay = false;
         self.searching = Some(cx.spawn_in(window, async move |this, cx| {
             let found = search.await;
             // Fails only when the window is gone.
@@ -316,14 +319,10 @@ impl Launcher {
             Ok(prompts) => {
                 self.prompts = prompts;
                 let place = place.filter(|place| self.cards().contains(&place.card));
-                if let Some(Place { card, caret }) = place {
-                    self.select(Some(card), window, cx);
-                    if let Some(caret) = caret {
-                        self.text.update(cx, |text, cx| {
-                            text.focus(window, cx);
-                            text.set_selected_range(caret, cx);
-                        });
-                    }
+                if self.stay && self.selected_row().is_some() {
+                    self.refresh(window, cx);
+                } else if let Some(place) = place {
+                    self.go_to(place, window, cx);
                 } else {
                     let best = self.prompts.first().map(|prompt| Card::Saved(prompt.id));
                     self.select(best, window, cx);
@@ -352,13 +351,17 @@ impl Launcher {
         }
     }
 
-    /// The card's text as you last left it.
-    fn draft(&self, card: Card) -> Draft {
-        self.drafts
-            .get(&card)
-            .cloned()
-            .or_else(|| self.prompt(card).map(Draft::of))
-            .unwrap_or_default()
+    /// The card's title and text as you last left them.
+    fn content(&self, card: Card) -> (String, String) {
+        let prompt = self.prompt(card);
+        let draft = self.drafts.get(&card);
+        let title = draft
+            .and_then(|draft| draft.title.clone())
+            .or_else(|| prompt?.title.clone());
+        let text = draft
+            .and_then(|draft| draft.text.clone())
+            .or_else(|| Some(prompt?.body.clone()));
+        (title.unwrap_or_default(), text.unwrap_or_default())
     }
 
     fn select(&mut self, card: Option<Card>, window: &mut Window, cx: &mut Context<Self>) {
@@ -366,7 +369,7 @@ impl Launcher {
         self.selected = card;
         // Setting a field's value this way isn't an edit: it sends no change and
         // starts a new undo history.
-        let Draft { title, text } = card.map(|card| self.draft(card)).unwrap_or_default();
+        let (title, text) = card.map(|card| self.content(card)).unwrap_or_default();
         self.title
             .update(cx, |field, cx| field.set_value(title, window, cx));
         self.text
@@ -374,7 +377,51 @@ impl Launcher {
         if let Some(row) = self.selected_row() {
             self.list.scroll_to_item(row, ScrollStrategy::Nearest);
         }
+        if card.is_none() {
+            // The fields on the right are gone, and keys go nowhere without a focus.
+            self.search
+                .update(cx, |search, cx| search.focus(window, cx));
+        }
         cx.notify();
+    }
+
+    /// Shows what changed in the library, leaving the caret alone where nothing did.
+    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(card) = self.selected else {
+            return;
+        };
+        let (title, text) = self.content(card);
+        if self.title.read(cx).value() != title {
+            self.title
+                .update(cx, |field, cx| field.set_value(title, window, cx));
+        }
+        if self.text.read(cx).value() != text {
+            self.text
+                .update(cx, |field, cx| field.set_value(text, window, cx));
+        }
+        cx.notify();
+    }
+
+    fn go_to(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
+        self.select(Some(place.card), window, cx);
+        match place.caret {
+            Some((Field::Title, range)) => self.title.update(cx, |title, cx| {
+                title.focus(window, cx);
+                title.set_selected_range(range, cx);
+            }),
+            Some((Field::Text, range)) => self.text.update(cx, |text, cx| {
+                text.focus(window, cx);
+                text.set_selected_range(range, cx);
+            }),
+            None => {}
+        }
+    }
+
+    /// Selects a card because you asked for it, not because a search found it.
+    fn pick(&mut self, card: Card, window: &mut Window, cx: &mut Context<Self>) {
+        self.stay = true;
+        self.failure = None;
+        self.select(Some(card), window, cx);
     }
 
     fn selected_row(&self) -> Option<usize> {
@@ -398,7 +445,7 @@ impl Launcher {
     ) {
         let target = self.selected_row().map_or(0, step);
         if let Some(card) = self.cards().get(target) {
-            self.select(Some(*card), window, cx);
+            self.pick(*card, window, cx);
         }
     }
 
@@ -407,25 +454,20 @@ impl Launcher {
             return;
         };
         let draft = Draft {
-            title: self.title.read(cx).value().to_string(),
-            text: self.text.read(cx).value().to_string(),
+            title: Some(self.title.read(cx).value().to_string()),
+            text: Some(self.text.read(cx).value().to_string()),
         };
-        let unchanged = match self.prompt(card) {
-            Some(prompt) => draft.matches(prompt),
-            None => draft.is_blank(),
+        match draft.unsaved(self.prompt(card)) {
+            Some(draft) => self.drafts.insert(card, draft),
+            None => self.drafts.remove(&card),
         };
-        if unchanged {
-            self.drafts.remove(&card);
-        } else {
-            self.drafts.insert(card, draft);
-        }
         self.failure = None;
         self.confirming_delete = false;
         cx.notify();
     }
 
     fn new_prompt(&mut self, _: &NewPrompt, window: &mut Window, cx: &mut Context<Self>) {
-        self.select(Some(Card::New), window, cx);
+        self.pick(Card::New, window, cx);
         self.text.update(cx, |text, cx| text.focus(window, cx));
     }
 
@@ -447,21 +489,30 @@ impl Launcher {
     }
 
     /// The selected card, if it has changes that can be saved.
-    fn savable(&self) -> Option<(Card, &Draft)> {
-        let card = self.selected?;
-        let draft = self.drafts.get(&card)?;
-        (!draft.text.trim().is_empty()).then_some((card, draft))
+    fn savable(&self) -> Option<Card> {
+        self.selected.filter(|card| {
+            self.drafts.contains_key(card) && !self.content(*card).1.trim().is_empty()
+        })
     }
 
     fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((card, draft)) = self.savable() else {
+        let Some(card) = self.savable() else {
             return;
         };
-        let draft = draft.clone();
+        let (title, text) = match card {
+            Card::New => {
+                let (title, text) = self.content(card);
+                (Some(title), Some(text))
+            }
+            Card::Saved(_) => {
+                let draft = &self.drafts[&card];
+                (draft.title.clone(), draft.text.clone())
+            }
+        };
         self.work(
             move |library| match card {
-                Card::New => library.add(&draft.title, &draft.text),
-                Card::Saved(id) => library.edit(id, &draft.title, &draft.text),
+                Card::New => library.add(&title.unwrap_or_default(), &text.unwrap_or_default()),
+                Card::Saved(id) => library.edit(id, title.as_deref(), text.as_deref()),
             },
             move |this, saved, _, cx| match saved {
                 Ok(prompt) => this.saved(card, prompt, cx),
@@ -475,9 +526,8 @@ impl Launcher {
     fn saved(&mut self, card: Card, prompt: Prompt, cx: &mut Context<Self>) {
         let saved = Card::Saved(prompt.id);
         // Anything typed while saving is still unsaved.
-        if let Some(draft) = self.drafts.remove(&card)
-            && !draft.matches(&prompt)
-        {
+        let draft = self.drafts.remove(&card);
+        if let Some(draft) = draft.and_then(|draft| draft.unsaved(Some(&prompt))) {
             self.drafts.insert(saved, draft);
         }
         if self.selected == Some(card) {
@@ -503,7 +553,7 @@ impl Launcher {
         let card @ Card::Saved(id) = self.selected? else {
             return None;
         };
-        let text = self.draft(card).text;
+        let (_, text) = self.content(card);
         (!text.trim().is_empty()).then_some((id, text))
     }
 
@@ -526,21 +576,23 @@ impl Launcher {
         );
     }
 
-    /// Asks first. Pressing the same keys again answers yes.
+    /// Only asks. Holding the keys down or clicking twice must not answer too.
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(card) = self.selected else {
-            return;
-        };
-        let Card::Saved(id) = card else {
-            self.remove(card, window, cx);
-            return;
-        };
-        if !self.confirming_delete {
-            self.failure = None;
-            self.confirming_delete = true;
-            cx.notify();
-            return;
+        match self.selected {
+            Some(Card::New) => self.remove(Card::New, window, cx),
+            Some(Card::Saved(_)) => {
+                self.failure = None;
+                self.confirming_delete = true;
+                cx.notify();
+            }
+            None => {}
         }
+    }
+
+    fn confirm_delete(&mut self, _: &ConfirmDelete, window: &mut Window, cx: &mut Context<Self>) {
+        let (true, Some(card @ Card::Saved(id))) = (self.confirming_delete, self.selected) else {
+            return;
+        };
         self.work(
             move |library| library.delete(id),
             move |this, deleted, window, cx| match deleted {
@@ -617,4 +669,9 @@ impl Launcher {
         self.failure = Some(format!("{what}: {error}"));
         cx.notify();
     }
+}
+
+/// Without this, screen readers wouldn't know the field is there.
+fn accessibility(role: Role, label: &'static str) -> InputAccessibility {
+    InputAccessibility::new(Some(role)).with_label(Some(label.into()))
 }

@@ -34,7 +34,8 @@ sudo dnf install gcc pkgconf-pkg-config fontconfig-devel wayland-devel \
 
 Run `scripts/bundle-macos.sh` and move `target/Cuecard.app` to your Applications
 folder. Open it once, then press **⌃⌥P** in any app. To have the shortcut after a
-restart, add Cuecard to your login items in System Settings.
+restart, add Cuecard to your login items in System Settings. Its window then
+opens when you log in.
 
 ### Linux
 
@@ -45,8 +46,11 @@ the full path, `~/.cargo/bin/cuecard-gui`.
 
 - **GNOME** — Settings, Keyboard, View and Customize Shortcuts, Custom Shortcuts
 - **KDE Plasma** — System Settings, Keyboard, Shortcuts, Add New, Command
-- **Sway** — `bindsym Ctrl+Alt+p exec cuecard-gui` and
+- **Sway** — `bindsym --no-repeat Ctrl+Alt+p exec cuecard-gui` and
   `for_window [app_id="cuecard"] floating enable`
+
+Desktops without a clipboard manager, such as plain Sway, drop text you copied
+with Ctrl+C when the window closes. **Copy** always keeps it.
 
 ### Keys
 
@@ -60,11 +64,11 @@ the full path, `~/.cargo/bin/cuecard-gui`.
 | ⌘F | Go back to the search |
 | ⌘S | Save |
 | ⌘N | Write a new prompt |
-| ⇧⌘⌫ twice | Delete |
+| ⇧⌘⌫, then ↵ | Delete |
 | Esc | Dismiss |
 
-On Linux, use Ctrl for ⌘. The shortcut also dismisses the window while you are
-using it, and brings it forward when it is behind another one.
+On Linux, use Ctrl for ⌘. The shortcut also brings the window forward when it is
+behind another one, and dismisses it when it is in front with nothing unsaved.
 
 ## Command line
 
