@@ -10,14 +10,14 @@ without losing the original.
 
 - Manually create, view, edit, and delete prompts stored locally in SQLite.
 - Each prompt has a required plain-text body that supports multiple lines
-  and an optional title. When the title is empty, the first line of the
-  prompt serves as its label.
+  and an optional title. When the title is empty, the first non-blank
+  line of the prompt serves as its label.
 
 ### Search and ranking
 
-- Fuzzy search matches both titles and prompt text.
-- The library and filtered results use the same order, with the most
-  frequently copied prompts first. Copy count is the only ranking signal.
+- Fuzzy search works like fzf and matches both titles and prompt text.
+- The library shows the most frequently copied prompts first. Search results
+  show the most relevant first, and copy count breaks ties.
 - Each successful copy adds one to the original prompt's count, including
   when copying an edited draft. Browsing, editing, saving, and failed copies
   leave the count unchanged.
