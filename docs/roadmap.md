@@ -24,8 +24,10 @@ without losing the original.
 
 ### Desktop window
 
-- A global keyboard shortcut opens a compact, floating GPUI window on
-  macOS and Linux.
+- A global keyboard shortcut opens a compact GPUI window. On macOS the app
+  registers it. On Linux the desktop's own shortcut settings run the app.
+- The window goes behind when you click another app, and drafts wait there.
+  The shortcut brings it back.
 - The left pane contains the search field and prompt list. The right pane
   shows the selected prompt in a plain-text editor without Markdown rendering.
 - Use the keyboard to search, move through results, edit the selection,

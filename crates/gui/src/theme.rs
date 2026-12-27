@@ -1,0 +1,97 @@
+//! The window's colors and icons.
+
+use std::borrow::Cow;
+
+use gpui::{App, AssetSource, Hsla, SharedString, WindowAppearance, black, hsla, rgba, white};
+
+/// Two shades of ink on a see-through sheet. Amber is kept for text that differs
+/// from what is saved.
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub sheet: Hsla,
+    /// Laid over the sheet behind the open prompt.
+    pub page: Hsla,
+    pub edge: Hsla,
+    pub line: Hsla,
+    pub hover: Hsla,
+    pub selected: Hsla,
+    pub text: Hsla,
+    pub secondary: Hsla,
+    pub faint: Hsla,
+    pub highlight: Hsla,
+    pub amber: Hsla,
+    pub red: Hsla,
+}
+
+impl Palette {
+    pub fn new(appearance: WindowAppearance) -> Self {
+        // Only macOS blurs what is behind the window everywhere. Without the blur,
+        // whatever is back there would run through the text.
+        let sheet = if cfg!(target_os = "macos") { 0.84 } else { 1. };
+        match appearance {
+            WindowAppearance::Dark | WindowAppearance::VibrantDark => Self {
+                sheet: hsla(240. / 360., 0.05, 0.115, sheet),
+                page: white().opacity(0.028),
+                edge: white().opacity(0.14),
+                line: white().opacity(0.09),
+                hover: white().opacity(0.05),
+                selected: white().opacity(0.11),
+                text: white().opacity(0.92),
+                secondary: white().opacity(0.58),
+                faint: white().opacity(0.4),
+                highlight: rgba(0xffc53d40).into(),
+                amber: rgba(0xffc53dff).into(),
+                red: rgba(0xff7b72ff).into(),
+            },
+            WindowAppearance::Light | WindowAppearance::VibrantLight => Self {
+                sheet: hsla(240. / 360., 0.05, 0.965, sheet),
+                page: white().opacity(0.6),
+                edge: black().opacity(0.12),
+                line: black().opacity(0.09),
+                hover: black().opacity(0.04),
+                selected: black().opacity(0.08),
+                text: black().opacity(0.86),
+                secondary: black().opacity(0.58),
+                faint: black().opacity(0.45),
+                highlight: rgba(0xf5b8004d).into(),
+                amber: rgba(0x9a6700ff).into(),
+                red: rgba(0xc62828ff).into(),
+            },
+        }
+    }
+}
+
+/// The system's own font on macOS. Linux has no such name for it, and gpui's
+/// stand-in there ignores weights, so take the first common desktop font.
+pub fn font(cx: &App) -> SharedString {
+    const LINUX: [&str; 5] = ["Adwaita Sans", "Inter", "Cantarell", "Noto Sans", "Ubuntu"];
+    let installed = cx.text_system().all_font_names();
+    LINUX
+        .into_iter()
+        .filter(|_| cfg!(target_os = "linux"))
+        .find(|font| installed.iter().any(|name| name == font))
+        .unwrap_or(".SystemUIFont")
+        .into()
+}
+
+pub struct Icons;
+
+pub const SEARCH: &str = "search.svg";
+pub const PLUS: &str = "plus.svg";
+pub const TRASH: &str = "trash.svg";
+
+impl AssetSource for Icons {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        let icon: Option<&[u8]> = match path {
+            SEARCH => Some(include_bytes!("../icons/search.svg")),
+            PLUS => Some(include_bytes!("../icons/plus.svg")),
+            TRASH => Some(include_bytes!("../icons/trash.svg")),
+            _ => None,
+        };
+        Ok(icon.map(Cow::Borrowed))
+    }
+
+    fn list(&self, _: &str) -> gpui::Result<Vec<SharedString>> {
+        Ok(vec![SEARCH.into(), PLUS.into(), TRASH.into()])
+    }
+}
