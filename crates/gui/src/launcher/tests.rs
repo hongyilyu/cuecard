@@ -381,6 +381,22 @@ mod replacement_window {
     }
 
     #[gpui::test]
+    fn picks_up_a_new_prompt_with_nothing_in_it(cx: &mut TestAppContext) {
+        let session = Session {
+            place: Some(Place {
+                card: Card::New,
+                caret: Some((Field::Text, 0..0)),
+            }),
+            ..Default::default()
+        };
+        let (launcher, cx) = open_with(session, FakeLibrary::with(PROMPTS), cx);
+
+        cx.simulate_input("Say hello.");
+
+        assert_eq!(page(&launcher, cx).1, "Say hello.");
+    }
+
+    #[gpui::test]
     fn picks_up_in_the_title_too(cx: &mut TestAppContext) {
         let session = Session {
             place: Some(Place {
@@ -397,7 +413,7 @@ mod replacement_window {
     }
 }
 
-mod changes_made_elsewhere {
+mod coming_back {
     use super::*;
 
     /// Goes to another app, where something changes the library, and comes back.
@@ -411,7 +427,68 @@ mod changes_made_elsewhere {
     }
 
     #[gpui::test]
-    fn show_when_you_come_back(cx: &mut TestAppContext) {
+    fn keeps_a_prompt_the_search_no_longer_finds(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (_, cx) = open(library.clone(), cx);
+        cx.simulate_input("ommit");
+        press("primary-n", cx);
+        cx.simulate_input("Say hello.");
+        press("primary-s", cx);
+
+        meanwhile(cx, || {});
+        cx.simulate_input(" Politely.");
+        press("primary-s", cx);
+
+        assert_eq!(library.bodies()[1], "Write a commit message.");
+        assert_eq!(library.bodies()[3], "Say hello. Politely.");
+    }
+
+    #[gpui::test]
+    fn keeps_changes_to_a_prompt_deleted_elsewhere(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (launcher, cx) = open(library.clone(), cx);
+        press("tab tab x", cx);
+
+        meanwhile(cx, || {
+            library.delete(1).unwrap();
+        });
+        press("y", cx);
+
+        assert_eq!(
+            page(&launcher, cx),
+            ("Review".into(), "xyFind bugs.".into())
+        );
+        launcher.read_with(cx, |launcher, _| {
+            assert_eq!(launcher.selected, Some(Card::New));
+        });
+    }
+
+    #[gpui::test]
+    fn keeps_a_space_at_the_end_of_the_title(cx: &mut TestAppContext) {
+        let (launcher, cx) = open(FakeLibrary::with(PROMPTS), cx);
+        press("tab space", cx);
+
+        meanwhile(cx, || {});
+        cx.simulate_input("again");
+
+        assert_eq!(page(&launcher, cx).0, "Review again");
+    }
+
+    #[gpui::test]
+    fn clears_a_failure_to_load_once_loading_works(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        *library.broken.lock().unwrap() = true;
+        let (launcher, cx) = open(library.clone(), cx);
+        assert!(failure(&launcher, cx).is_some());
+
+        meanwhile(cx, || *library.broken.lock().unwrap() = false);
+
+        assert_eq!(failure(&launcher, cx), None);
+        assert_eq!(labels(&launcher, cx).len(), 3);
+    }
+
+    #[gpui::test]
+    fn shows_changes_made_elsewhere(cx: &mut TestAppContext) {
         let library = FakeLibrary::with(PROMPTS);
         let (launcher, cx) = open(library.clone(), cx);
         press("down", cx);
@@ -424,7 +501,7 @@ mod changes_made_elsewhere {
     }
 
     #[gpui::test]
-    fn survive_saving_another_part_of_the_prompt(cx: &mut TestAppContext) {
+    fn saves_only_your_changes(cx: &mut TestAppContext) {
         let library = FakeLibrary::with(PROMPTS);
         let (_, cx) = open(library.clone(), cx);
         press("tab !", cx);
@@ -440,7 +517,7 @@ mod changes_made_elsewhere {
     }
 
     #[gpui::test]
-    fn leave_your_draft_alone(cx: &mut TestAppContext) {
+    fn leaves_your_draft_alone(cx: &mut TestAppContext) {
         let library = FakeLibrary::with(PROMPTS);
         let (launcher, cx) = open(library.clone(), cx);
         press("tab tab x", cx);
@@ -695,9 +772,10 @@ mod delete {
 
         press("primary-n", cx);
         cx.simulate_input("Say hello.");
-        press("primary-shift-backspace", cx);
+        press("primary-shift-backspace enter", cx);
 
         assert_eq!(library.bodies().len(), 3);
+        assert_eq!(library.copied(), []);
         assert_eq!(page(&launcher, cx).0, "Review");
     }
 }

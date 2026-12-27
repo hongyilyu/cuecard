@@ -55,7 +55,24 @@ pub fn frame(content: Stateful<Div>, palette: Palette, window: &mut Window) -> D
                     .w(MARGIN),
             )
         })
-        // After the edges, so that they win where the two overlap.
+        .child(
+            content
+                .overflow_hidden()
+                .rounded_tl(corners.top_left)
+                .rounded_tr(corners.top_right)
+                .rounded_bl(corners.bottom_left)
+                .rounded_br(corners.bottom_right)
+                .border_1()
+                .border_color(palette.edge)
+                .shadow(vec![BoxShadow {
+                    color: black().opacity(0.35),
+                    offset: point(px(0.), px(3.)),
+                    blur_radius: px(12.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }]),
+        )
+        // Last, so that they win over the edges and the bars they reach into.
         .when(corners.top_left > px(0.), |frame| {
             frame.child(
                 handle(ResizeEdge::TopLeft)
@@ -88,23 +105,6 @@ pub fn frame(content: Stateful<Div>, palette: Palette, window: &mut Window) -> D
                     .size(CORNER_GRIP),
             )
         })
-        .child(
-            content
-                .overflow_hidden()
-                .rounded_tl(corners.top_left)
-                .rounded_tr(corners.top_right)
-                .rounded_bl(corners.bottom_left)
-                .rounded_br(corners.bottom_right)
-                .border_1()
-                .border_color(palette.edge)
-                .shadow(vec![BoxShadow {
-                    color: black().opacity(0.35),
-                    offset: point(px(0.), px(3.)),
-                    blur_radius: px(12.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }]),
-        )
 }
 
 /// How round the frame's corners are. Something that fills one has to match it,

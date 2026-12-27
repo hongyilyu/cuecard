@@ -59,7 +59,7 @@ with Ctrl+C when the window closes. **Copy** always keeps it.
 | Type | Search |
 | ↑ ↓ | Move through the list |
 | ↵ in the search | Copy and dismiss |
-| ⌘↵ | Copy and dismiss, from anywhere |
+| ⌘↵ | Copy and dismiss, from anywhere. Save a new prompt first |
 | ⇥ | Go from the search to the title, then the text |
 | ⌘F | Go back to the search |
 | ⌘S | Save |

@@ -4,7 +4,13 @@
 mod tests;
 mod view;
 
-use std::{collections::HashMap, iter, mem, ops::Range, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    iter, mem,
+    ops::Range,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui::{
     App, AppContext, Context, Entity, Focusable, KeyBinding, Pixels, Role, ScrollStrategy,
@@ -67,7 +73,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", EditText, Some("Title > Input")),
         KeyBinding::new("shift-tab", EditSearch, Some("Title > Input")),
         // Last, so that it wins over what Enter does in a field.
-        KeyBinding::new("enter", ConfirmDelete, Some("Confirming")),
         KeyBinding::new("enter", ConfirmDelete, Some("Confirming > Input")),
         #[cfg(target_os = "linux")]
         KeyBinding::new("ctrl-shift-z", gpui_base::input::Redo, Some("Input")),
@@ -84,7 +89,7 @@ enum Card {
 
 /// What you changed, and only that: saving a new title must not bring back text
 /// that has been changed elsewhere since.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Draft {
     title: Option<String>,
     text: Option<String>,
@@ -153,6 +158,8 @@ pub struct Launcher {
     /// Changes that aren't saved. They last until the window closes.
     drafts: HashMap<Card, Draft>,
     failure: Option<String>,
+    /// That was loading the prompts, so it is over once they load.
+    load_failed: bool,
     confirming_delete: bool,
     /// The search in progress. Replacing it drops the older search's results.
     searching: Option<Task<()>>,
@@ -164,8 +171,8 @@ pub struct Launcher {
     working: Option<Task<()>>,
     /// The window was dismissed before that was done.
     dismiss_when_done: bool,
-    /// The window isn't in front, so the library can change unseen.
-    behind: bool,
+    /// Since when the window isn't in front. The library can change unseen then.
+    behind: Option<Instant>,
     font: SharedString,
     list: UniformListScrollHandle,
     _subscriptions: [Subscription; 5],
@@ -213,9 +220,10 @@ impl Launcher {
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
-                    this.behind = true;
-                } else if mem::take(&mut this.behind) {
-                    this.find(None, window, cx);
+                    this.behind = Some(Instant::now());
+                } else if this.behind.take().is_some() {
+                    let place = this.selected.map(|card| Place { card, caret: None });
+                    this.find(place, window, cx);
                     this.stay = true;
                 }
             }),
@@ -236,13 +244,14 @@ impl Launcher {
             selected: None,
             drafts: session.drafts,
             failure: None,
+            load_failed: false,
             confirming_delete: false,
             searching: None,
             stay: false,
             copy_when_found: false,
             working: None,
             dismiss_when_done: false,
-            behind: false,
+            behind: None,
             font: theme::font(cx),
             list: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
@@ -258,7 +267,12 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Answer {
-        let in_front = window.is_window_active();
+        // On X11 a shortcut takes the keyboard from the window while its keys are down.
+        let shortcut_took_it = cx.compositor_name() == "X11"
+            && self
+                .behind
+                .is_some_and(|since| since.elapsed() < Duration::from_millis(500));
+        let in_front = window.is_window_active() || shortcut_took_it;
         if request == Request::Toggle && in_front {
             // Some desktops repeat a shortcut that is held down, which is no reason
             // to lose text.
@@ -294,7 +308,18 @@ impl Launcher {
     fn find(&mut self, place: Option<Place>, window: &mut Window, cx: &mut Context<Self>) {
         let query = self.search.read(cx).value();
         let library = self.library.clone();
-        let search = cx.background_spawn(async move { library.list(&query) });
+        let keep = place.as_ref().map(|place| place.card);
+        let search = cx.background_spawn(async move {
+            let mut prompts = library.list(&query)?;
+            // What you are working on stays, even if the search no longer finds it.
+            if let Some(Card::Saved(id)) = keep
+                && prompts.iter().all(|prompt| prompt.id != id)
+            {
+                let all = library.list("")?;
+                prompts.splice(..0, all.into_iter().find(|prompt| prompt.id == id));
+            }
+            Ok(prompts)
+        });
         self.copy_when_found = false;
         self.stay = false;
         self.searching = Some(cx.spawn_in(window, async move |this, cx| {
@@ -318,7 +343,14 @@ impl Launcher {
         match found {
             Ok(prompts) => {
                 self.prompts = prompts;
-                let place = place.filter(|place| self.cards().contains(&place.card));
+                if mem::take(&mut self.load_failed) {
+                    self.failure = None;
+                }
+                if self.stay && place.is_some() {
+                    self.keep_orphaned_draft(cx);
+                }
+                let place = place
+                    .filter(|place| place.card == Card::New || self.prompt(place.card).is_some());
                 if self.stay && self.selected_row().is_some() {
                     self.refresh(window, cx);
                 } else if let Some(place) = place {
@@ -331,7 +363,28 @@ impl Launcher {
                     self.copy(&Copy, window, cx);
                 }
             }
-            Err(error) => self.fail("Couldn't load your prompts", &error, cx),
+            Err(error) => {
+                self.load_failed = true;
+                self.fail("Couldn't load your prompts", &error, cx);
+            }
+        }
+    }
+
+    /// Turns the changes on screen into a new prompt when theirs was deleted elsewhere.
+    fn keep_orphaned_draft(&mut self, cx: &App) {
+        let Some(card @ Card::Saved(_)) = self.selected else {
+            return;
+        };
+        if self.prompt(card).is_some() || self.drafts.contains_key(&Card::New) {
+            return;
+        }
+        if self.drafts.remove(&card).is_some() {
+            let draft = Draft {
+                title: Some(self.title.read(cx).value().to_string()),
+                text: Some(self.text.read(cx).value().to_string()),
+            };
+            self.drafts.insert(Card::New, draft);
+            self.selected = Some(Card::New);
         }
     }
 
@@ -391,7 +444,8 @@ impl Launcher {
             return;
         };
         let (title, text) = self.content(card);
-        if self.title.read(cx).value() != title {
+        // A space at the end is dropped on saving, but you may be about to go on.
+        if self.title.read(cx).value().trim() != title.trim() {
             self.title
                 .update(cx, |field, cx| field.set_value(title, window, cx));
         }
@@ -499,16 +553,7 @@ impl Launcher {
         let Some(card) = self.savable() else {
             return;
         };
-        let (title, text) = match card {
-            Card::New => {
-                let (title, text) = self.content(card);
-                (Some(title), Some(text))
-            }
-            Card::Saved(_) => {
-                let draft = &self.drafts[&card];
-                (draft.title.clone(), draft.text.clone())
-            }
-        };
+        let Draft { title, text } = self.drafts[&card].clone();
         self.work(
             move |library| match card {
                 Card::New => library.add(&title.unwrap_or_default(), &text.unwrap_or_default()),
@@ -577,20 +622,18 @@ impl Launcher {
     }
 
     /// Only asks. Holding the keys down or clicking twice must not answer too.
-    fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
-        match self.selected {
-            Some(Card::New) => self.remove(Card::New, window, cx),
-            Some(Card::Saved(_)) => {
-                self.failure = None;
-                self.confirming_delete = true;
-                cx.notify();
-            }
-            None => {}
-        }
+    fn delete(&mut self, _: &Delete, _: &mut Window, cx: &mut Context<Self>) {
+        self.failure = None;
+        self.confirming_delete = self.selected.is_some();
+        cx.notify();
     }
 
     fn confirm_delete(&mut self, _: &ConfirmDelete, window: &mut Window, cx: &mut Context<Self>) {
-        let (true, Some(card @ Card::Saved(id))) = (self.confirming_delete, self.selected) else {
+        let (true, Some(card)) = (self.confirming_delete, self.selected) else {
+            return;
+        };
+        let Card::Saved(id) = card else {
+            self.remove(card, window, cx);
             return;
         };
         self.work(
