@@ -14,6 +14,8 @@ use serde::Serialize;
 
 use crate::{clipboard::ClipboardError, error::Error, search::Query};
 
+/// "CueC" in ASCII. Marks a SQLite file as ours, so that no other app's is touched.
+const APPLICATION_ID: i64 = 0x4375_6543;
 const SCHEMA_VERSION: i64 = 1;
 const COLUMNS: &str = "id, title, body, copy_count";
 
@@ -78,30 +80,32 @@ impl Library {
 
     fn prepare(mut connection: Connection) -> Result<Self, Error> {
         connection.busy_timeout(Duration::from_secs(5))?;
-        if schema_version(&connection)? != SCHEMA_VERSION {
+        if is_new(&connection)? {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             // Another first run may have created the library while this one waited.
-            match schema_version(&transaction)? {
-                SCHEMA_VERSION => {}
-                0 => {
-                    // AUTOINCREMENT never reuses an ID, so one held by an open window
-                    // can't come to mean a different prompt.
-                    transaction.execute_batch(
-                        "CREATE TABLE prompts (
-                            id INTEGER PRIMARY KEY AUTOINCREMENT,
-                            title TEXT,
-                            body TEXT NOT NULL,
-                            copy_count INTEGER NOT NULL DEFAULT 0
-                        ) STRICT;",
-                    )?;
-                    transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-                    transaction.commit()?;
-                }
-                _ => return Err(Error::NewerLibrary),
+            if is_new(&transaction)? {
+                // AUTOINCREMENT never reuses an ID, so one held by an open window
+                // can't come to mean a different prompt.
+                transaction.execute_batch(
+                    "CREATE TABLE prompts (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        title TEXT,
+                        body TEXT NOT NULL,
+                        copy_count INTEGER NOT NULL DEFAULT 0
+                    ) STRICT;",
+                )?;
+                transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
+                transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
+            transaction.commit()?;
         }
-        Ok(Self { connection })
+        let pragma = |name| connection.pragma_query_value(None, name, |row| row.get(0));
+        match (pragma("application_id")?, pragma("user_version")?) {
+            (APPLICATION_ID, SCHEMA_VERSION) => Ok(Self { connection }),
+            (APPLICATION_ID, _) => Err(Error::NewerLibrary),
+            _ => Err(Error::NotALibrary),
+        }
     }
 
     /// Prompts matching `query`, most relevant first. Equally relevant ones, and
@@ -219,8 +223,15 @@ impl Library {
     }
 }
 
-fn schema_version(connection: &Connection) -> rusqlite::Result<i64> {
-    connection.pragma_query_value(None, "user_version", |row| row.get(0))
+/// Whether nothing has been stored in the file yet.
+fn is_new(connection: &Connection) -> rusqlite::Result<bool> {
+    connection.query_row(
+        "SELECT application_id = 0 AND user_version = 0
+             AND NOT EXISTS (SELECT * FROM sqlite_schema)
+         FROM pragma_application_id, pragma_user_version",
+        [],
+        |row| row.get(0),
+    )
 }
 
 fn reject_blank(text: &str) -> Result<(), Error> {
@@ -236,6 +247,8 @@ fn clean_title(title: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
 
     fn library() -> Library {
@@ -465,12 +478,13 @@ mod tests {
 
     #[test]
     fn a_library_from_a_newer_version_is_left_alone() {
-        let connection = Connection::open_in_memory().unwrap();
-        connection
+        let library = library();
+        library
+            .connection
             .pragma_update(None, "user_version", SCHEMA_VERSION + 1)
             .unwrap();
         assert!(matches!(
-            Library::prepare(connection),
+            Library::prepare(library.connection),
             Err(Error::NewerLibrary)
         ));
     }
@@ -499,16 +513,34 @@ mod tests {
     }
 
     #[test]
-    fn another_apps_prompts_are_left_alone() {
+    fn another_apps_file_is_left_alone() {
+        let prompts =
+            "CREATE TABLE prompts (id INTEGER, title TEXT, body TEXT, copy_count INTEGER);
+                       INSERT INTO prompts VALUES (1, 'theirs', 'theirs', 0);";
+        for contents in [
+            "CREATE TABLE notes (body TEXT);",
+            "PRAGMA application_id = 7;",
+            prompts,
+            &format!("{prompts} PRAGMA user_version = {SCHEMA_VERSION};"),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("other.sqlite3");
+            let other = Connection::open(&path).unwrap();
+            other.execute_batch(contents).unwrap();
+            let before = fs::read(&path).unwrap();
+
+            let result = Library::open(&path);
+            assert!(matches!(result, Err(Error::NotALibrary)), "{contents}");
+            assert_eq!(fs::read(&path).unwrap(), before, "{contents}");
+        }
+    }
+
+    #[test]
+    fn a_read_only_library_can_still_be_read() {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("other.sqlite3");
-        let other = Connection::open(&path).unwrap();
-        other
-            .execute_batch(
-                "CREATE TABLE prompts (id INTEGER, title TEXT, body TEXT, copy_count INTEGER);",
-            )
-            .unwrap();
-        assert!(Library::open(&path).is_err());
-        assert_eq!(schema_version(&other).unwrap(), 0);
+        let path = directory.path().join("library.sqlite3");
+        Library::open(&path).unwrap().add(None, "text").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+        assert_eq!(Library::open(&path).unwrap().list("").unwrap().len(), 1);
     }
 }

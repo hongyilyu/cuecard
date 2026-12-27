@@ -18,6 +18,8 @@ pub enum Error {
     Create(#[source] io::Error),
     #[error("this library was saved by a newer version of Cuecard")]
     NewerLibrary,
+    #[error("this file isn't a Cuecard library")]
+    NotALibrary,
     #[error("the library failed: {0}")]
     Library(#[from] rusqlite::Error),
     #[error("couldn't write the result: {0}")]
@@ -32,9 +34,11 @@ impl Error {
             Self::EmptyText => "empty_text",
             Self::Input(_) => "invalid_input",
             Self::Clipboard(_) => "clipboard",
-            Self::NoDataDirectory | Self::Create(_) | Self::NewerLibrary | Self::Library(_) => {
-                "library"
-            }
+            Self::NoDataDirectory
+            | Self::Create(_)
+            | Self::NewerLibrary
+            | Self::NotALibrary
+            | Self::Library(_) => "library",
             Self::Output(_) => "output",
         }
     }
