@@ -1,8 +1,7 @@
 # Cuecard
 
 Cuecard is a local prompt library for macOS and Linux. The goal is to open a
-small window, find a saved prompt, and copy it in a few keystrokes. You can
-also adapt a prompt for one use without changing the original.
+small window, find a saved prompt, and copy it in a few keystrokes.
 
 **Project status** — The `cuecard` command and the desktop app work. See the
 [product roadmap](docs/roadmap.md) for what comes next.
@@ -59,16 +58,24 @@ with Ctrl+C when the window closes. **Copy** always keeps it.
 | Type | Search |
 | ↑ ↓ | Move through the list |
 | ↵ in the search | Copy and dismiss |
-| ⌘↵ | Copy and dismiss, from anywhere. Save a new prompt first |
+| ⌘↵ | Copy and dismiss, from anywhere |
+| ⌘1 to ⌘9 | Copy the prompt with that number in the list and dismiss |
 | ⇥ | Go from the search to the title, then the text |
 | ⌘F | Go back to the search |
-| ⌘S | Save |
+| ⌘S | Save without copying |
 | ⌘N | Write a new prompt |
 | ⇧⌘⌫, then ↵ | Delete |
-| Esc | Dismiss |
+| Esc | Cancel your changes, or else dismiss |
+| ⌘W | Dismiss |
 
-On Linux, use Ctrl for ⌘. The shortcut also brings the window forward when it is
-behind another one, and dismisses it when it is in front with nothing unsaved.
+On Linux, use Ctrl for ⌘. If your keyboard needs Shift to type a digit, hold it for
+⌘1 to ⌘9 too.
+
+Copying a prompt you changed saves it first. To copy the changed text without
+saving it, select it all and copy it as in any other app.
+
+The shortcut that opens Cuecard also brings the window forward when it is behind
+another one, and dismisses it when it is in front with nothing unsaved.
 
 ## Command line
 
@@ -118,12 +125,12 @@ something else or log out.
   count, most used first. Fuzzy search matches both the optional title and
   the prompt text, and puts the most relevant first. Untitled prompts use
   their first non-blank line as a label.
-- Select a prompt to see its full plain text in the right pane. Edit it
-  directly and choose **Save** to update the library. An amber dot marks text
-  that isn't saved, and closing the window discards those changes.
-- Choose **Copy** to put the current text on the clipboard and dismiss the
-  window. A successful copy increments the original prompt's count, even
-  when copying a draft. Browsing and editing leave the count unchanged.
+- Select a prompt to see its full plain text in the right pane and edit it
+  directly. A pencil marks what isn't saved. **Cancel** drops those changes, and
+  so does closing the window.
+- Choose **Copy** to put the text on the clipboard and dismiss the window. If you
+  changed the prompt, this is **Save and Copy**. A successful copy adds one to
+  the prompt's count. Browsing and editing leave the count unchanged.
 
 ## Workspace
 

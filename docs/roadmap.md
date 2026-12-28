@@ -1,8 +1,7 @@
 # Cuecard product roadmap
 
 Cuecard is a local prompt library for macOS and Linux. The goal is to find a
-prompt in a few keystrokes, adapt it for the task at hand, and copy it
-without losing the original.
+prompt in a few keystrokes, adapt it for the task at hand, and copy it.
 
 ## MVP
 
@@ -18,9 +17,8 @@ without losing the original.
 - Fuzzy search works like fzf and matches both titles and prompt text.
 - The library shows the most frequently copied prompts first. Search results
   show the most relevant first, and copy count breaks ties.
-- Each successful copy adds one to the original prompt's count, including
-  when copying an edited draft. Browsing, editing, saving, and failed copies
-  leave the count unchanged.
+- Each successful copy adds one to the prompt's count. Browsing, editing,
+  saving, and failed copies leave the count unchanged.
 
 ### Desktop window
 
@@ -31,17 +29,20 @@ without losing the original.
 - The left pane contains the search field and prompt list. The right pane
   shows the selected prompt in a plain-text editor without Markdown rendering.
 - Use the keyboard to search, move through results, edit the selection,
-  copy a prompt, or dismiss the window.
+  copy a prompt, or dismiss the window. The first nine prompts each show a
+  number key that copies them.
 
 ### Drafts and clipboard
 
-Edits stay in memory until you choose **Save**. This lets you tailor a
-prompt for one use without adding another entry to the library.
+Edits stay in memory until you save or cancel them. To use changed text once
+without saving it, select it all and copy it as in any other app.
 
 | Action | Result |
 | --- | --- |
-| **Save** | Update the saved prompt with the current draft. |
-| **Copy** | Copy the current text to the clipboard. On success, count the copy and dismiss the window. The saved text stays unchanged. |
+| **Copy** | Copy the prompt to the clipboard. On success, count the copy and dismiss the window. |
+| **Save and Copy** | Takes the place of **Copy** while there are changes. Save them, then copy. |
+| **Save** | Save the changes and stay. It has a keyboard shortcut, not a button. |
+| **Cancel** | Discard the changes to this prompt and stay. |
 | **Dismiss** | Discard all unsaved drafts. Reopening the window shows the saved prompts. |
 
 ### CLI and architecture

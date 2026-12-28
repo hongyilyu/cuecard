@@ -13,7 +13,7 @@ use std::{
 };
 
 use gpui::{
-    App, AppContext, Context, Entity, Focusable, KeyBinding, Pixels, Role, ScrollStrategy,
+    Action, App, AppContext, Context, Entity, Focusable, KeyBinding, Pixels, Role, ScrollStrategy,
     SharedString, Size, Subscription, Task, UniformListScrollHandle, Window, actions,
 };
 use gpui_base::input::{InputAccessibility, InputEvent, InputState, TextareaState};
@@ -26,6 +26,7 @@ use crate::{
 actions!(
     launcher,
     [
+        Cancel,
         Dismiss,
         Copy,
         Save,
@@ -39,6 +40,14 @@ actions!(
         EditText,
     ]
 );
+
+/// Copies the prompt with this number in the list, counting from 1.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = launcher, no_json)]
+struct CopyNumber(usize);
+
+/// How many prompts at the top of the list have a number to copy them with.
+const NUMBERED: usize = 9;
 
 /// The key held with Command on macOS and with Control elsewhere.
 macro_rules! primary {
@@ -54,7 +63,7 @@ macro_rules! primary {
 /// Call after `gpui_base::init`: of two bindings for the same place, the later wins.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("escape", Dismiss, Some("Launcher")),
+        KeyBinding::new("escape", Cancel, Some("Launcher")),
         KeyBinding::new(primary!("w"), Dismiss, Some("Launcher")),
         KeyBinding::new(primary!("enter"), Copy, Some("Launcher")),
         KeyBinding::new(primary!("s"), Save, Some("Launcher")),
@@ -62,6 +71,21 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(primary!("shift-backspace"), Delete, Some("Launcher")),
         KeyBinding::new(primary!("f"), EditSearch, Some("Launcher")),
     ]);
+    let numbers: [_; NUMBERED] = [
+        primary!("1"),
+        primary!("2"),
+        primary!("3"),
+        primary!("4"),
+        primary!("5"),
+        primary!("6"),
+        primary!("7"),
+        primary!("8"),
+        primary!("9"),
+    ];
+    cx.bind_keys(
+        iter::zip(numbers, 1..)
+            .map(|(keys, number)| KeyBinding::new(keys, CopyNumber(number), Some("Launcher"))),
+    );
     // Keys the text fields would otherwise use themselves.
     cx.bind_keys([
         KeyBinding::new("enter", Copy, Some("Search > Input")),
@@ -85,6 +109,13 @@ enum Card {
     /// A prompt being written, not in the library yet.
     New,
     Saved(i64),
+}
+
+/// Which prompt to copy.
+#[derive(Debug, Clone, Copy)]
+enum Which {
+    Selected,
+    Number(usize),
 }
 
 /// What you changed, and only that: saving a new title must not bring back text
@@ -165,8 +196,8 @@ pub struct Launcher {
     searching: Option<Task<()>>,
     /// What it finds shouldn't move the selection.
     stay: bool,
-    /// Enter was pressed before the search it was meant for had finished.
-    copy_when_found: bool,
+    /// What to copy, asked for before the search it was meant for had finished.
+    copy_when_found: Option<Which>,
     /// The save, copy or deletion in progress. There is only ever one.
     working: Option<Task<()>>,
     /// The window was dismissed before that was done.
@@ -248,7 +279,7 @@ impl Launcher {
             confirming_delete: false,
             searching: None,
             stay: false,
-            copy_when_found: false,
+            copy_when_found: None,
             working: None,
             dismiss_when_done: false,
             behind: None,
@@ -320,7 +351,7 @@ impl Launcher {
             }
             Ok(prompts)
         });
-        self.copy_when_found = false;
+        self.copy_when_found = None;
         self.stay = false;
         self.searching = Some(cx.spawn_in(window, async move |this, cx| {
             let found = search.await;
@@ -339,7 +370,7 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) {
         self.searching = None;
-        let copy = mem::take(&mut self.copy_when_found);
+        let copy = self.copy_when_found.take();
         match found {
             Ok(prompts) => {
                 self.prompts = prompts;
@@ -359,8 +390,12 @@ impl Launcher {
                     let best = self.prompts.first().map(|prompt| Card::Saved(prompt.id));
                     self.select(best, window, cx);
                 }
-                if copy {
-                    self.copy(&Copy, window, cx);
+                match copy {
+                    Some(Which::Selected) => self.copy(&Copy, window, cx),
+                    Some(Which::Number(number)) => {
+                        self.copy_number(&CopyNumber(number), window, cx);
+                    }
+                    None => {}
                 }
             }
             Err(error) => {
@@ -542,15 +577,28 @@ impl Launcher {
         self.text.update(cx, |text, cx| text.focus(window, cx));
     }
 
-    /// The selected card, if it has changes that can be saved.
-    fn savable(&self) -> Option<Card> {
-        self.selected.filter(|card| {
-            self.drafts.contains_key(card) && !self.content(*card).1.trim().is_empty()
-        })
+    /// The selected card, if you are writing or changing it.
+    fn editing(&self) -> Option<Card> {
+        self.selected
+            .filter(|card| *card == Card::New || self.drafts.contains_key(card))
+    }
+
+    /// The library takes no blank prompts, and copying one is no use.
+    fn has_text(&self, card: Card) -> bool {
+        !self.content(card).1.trim().is_empty()
     }
 
     fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(card) = self.savable() else {
+        self.save_then(|_, _, _, _| {}, window, cx);
+    }
+
+    fn save_then(
+        &mut self,
+        then: impl FnOnce(&mut Self, Prompt, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(card) = self.editing().filter(|card| self.has_text(*card)) else {
             return;
         };
         let Draft { title, text } = self.drafts[&card].clone();
@@ -559,8 +607,11 @@ impl Launcher {
                 Card::New => library.add(&title.unwrap_or_default(), &text.unwrap_or_default()),
                 Card::Saved(id) => library.edit(id, title.as_deref(), text.as_deref()),
             },
-            move |this, saved, _, cx| match saved {
-                Ok(prompt) => this.saved(card, prompt, cx),
+            move |this, saved, window, cx| match saved {
+                Ok(prompt) => {
+                    this.saved(card, prompt.clone(), cx);
+                    then(this, prompt, window, cx);
+                }
                 Err(error) => this.fail("Couldn't save", &error, cx),
             },
             window,
@@ -593,25 +644,22 @@ impl Launcher {
         cx.notify();
     }
 
-    /// The selected prompt and the text to copy, changed or not.
-    fn copyable(&self) -> Option<(i64, String)> {
-        let card @ Card::Saved(id) = self.selected? else {
-            return None;
-        };
-        let (_, text) = self.content(card);
-        (!text.trim().is_empty()).then_some((id, text))
-    }
-
+    /// Changes are saved first, so what you copy is always in the library too.
     fn copy(&mut self, _: &Copy, window: &mut Window, cx: &mut Context<Self>) {
         if self.searching.is_some() {
-            self.copy_when_found = true;
+            self.copy_when_found = Some(Which::Selected);
             return;
         }
-        let Some((id, text)) = self.copyable() else {
-            return;
-        };
+        if self.editing().is_some() {
+            self.save_then(Self::copy_saved, window, cx);
+        } else if let Some(prompt) = self.selected.and_then(|card| self.prompt(card)) {
+            self.copy_saved(prompt.clone(), window, cx);
+        }
+    }
+
+    fn copy_saved(&mut self, prompt: Prompt, window: &mut Window, cx: &mut Context<Self>) {
         self.work(
-            move |library| library.copy(id, &text),
+            move |library| library.copy(prompt.id, &prompt.body),
             |this, copied, window, cx| match copied {
                 Ok(_) => this.dismiss(&Dismiss, window, cx),
                 Err(error) => this.fail("Couldn't copy", &error, cx),
@@ -619,6 +667,31 @@ impl Launcher {
             window,
             cx,
         );
+    }
+
+    fn copy_number(
+        &mut self,
+        CopyNumber(number): &CopyNumber,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.searching.is_some() {
+            self.copy_when_found = Some(Which::Number(*number));
+            return;
+        }
+        let prompt = self.prompts.get(number - 1);
+        let card = prompt.map(|prompt| Card::Saved(prompt.id));
+        if let Some(card) = card.filter(|card| self.has_text(*card)) {
+            self.pick(card, window, cx);
+            self.copy(&Copy, window, cx);
+        }
+    }
+
+    /// The number that copies this card.
+    fn number(&self, card: Card) -> Option<usize> {
+        let mut numbered = self.prompts.iter().take(NUMBERED);
+        let row = numbered.position(|prompt| Card::Saved(prompt.id) == card)?;
+        self.has_text(card).then_some(row + 1)
     }
 
     /// Only asks. Holding the keys down or clicking twice must not answer too.
@@ -662,11 +735,33 @@ impl Launcher {
         cx.notify();
     }
 
-    fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+    /// One step back: out of the question, then out of your changes, then out of the
+    /// window.
+    fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
         if self.confirming_delete {
             self.confirming_delete = false;
             cx.notify();
-        } else if self.may_close() {
+            return;
+        }
+        // Changes that are just being saved can't be taken back.
+        let Some(card) = self.editing().filter(|_| self.working.is_none()) else {
+            self.dismiss(&Dismiss, window, cx);
+            return;
+        };
+        self.failure = None;
+        self.copy_when_found = None;
+        if card == Card::New {
+            self.remove(card, window, cx);
+        } else {
+            self.drafts.remove(&card);
+            self.pick(card, window, cx);
+        }
+        self.search
+            .update(cx, |search, cx| search.focus(window, cx));
+    }
+
+    fn dismiss(&mut self, _: &Dismiss, window: &mut Window, _: &mut Context<Self>) {
+        if self.may_close() {
             window.remove_window();
         }
     }
@@ -700,8 +795,9 @@ impl Launcher {
                 this.working = None;
                 let dismiss = mem::take(&mut this.dismiss_when_done) && result.is_ok();
                 done(this, result, window, cx);
+                // Copying may only just have started, after saving.
                 if dismiss {
-                    window.remove_window();
+                    this.dismiss(&Dismiss, window, cx);
                 }
             });
         }));

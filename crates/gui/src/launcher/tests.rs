@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 
-use gpui::{Keystroke, TestAppContext, VisualTestContext};
+use gpui::{Keystroke, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext};
 
 use super::*;
 
@@ -148,6 +148,14 @@ fn labels(launcher: &Entity<Launcher>, cx: &mut VisualTestContext) -> Vec<String
     })
 }
 
+/// The number of each row, top to bottom.
+fn numbers(launcher: &Entity<Launcher>, cx: &mut VisualTestContext) -> Vec<Option<usize>> {
+    launcher.read_with(cx, |launcher, _| {
+        let cards = launcher.cards().into_iter();
+        cards.map(|card| launcher.number(card)).collect()
+    })
+}
+
 fn failure(launcher: &Entity<Launcher>, cx: &mut VisualTestContext) -> Option<String> {
     launcher.read_with(cx, |launcher, _| launcher.failure.clone())
 }
@@ -161,7 +169,7 @@ fn is_open(cx: &mut VisualTestContext) -> bool {
     !cx.cx.windows().is_empty()
 }
 
-fn press(keys: &'static str, cx: &mut VisualTestContext) {
+fn press(keys: &str, cx: &mut VisualTestContext) {
     let keys = keys.replace(
         "primary",
         if cfg!(target_os = "macos") {
@@ -208,7 +216,7 @@ mod copy {
     }
 
     #[gpui::test]
-    fn uses_the_changed_text_and_leaves_the_saved_one(cx: &mut TestAppContext) {
+    fn saves_your_changes_first(cx: &mut TestAppContext) {
         let library = FakeLibrary::with(PROMPTS);
         let (_, cx) = open(library.clone(), cx);
 
@@ -217,8 +225,36 @@ mod copy {
         press("primary-enter", cx);
 
         assert_eq!(library.copied(), [(1, "Quickly: Find bugs.".into())]);
-        assert_eq!(library.bodies()[0], "Find bugs.");
+        assert_eq!(library.bodies()[0], "Quickly: Find bugs.");
         assert!(!is_open(cx));
+    }
+
+    #[gpui::test]
+    fn saves_a_new_prompt_first(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (_, cx) = open(library.clone(), cx);
+
+        press("primary-n", cx);
+        cx.simulate_input("Say hello.");
+        press("primary-enter", cx);
+
+        assert_eq!(library.bodies()[3], "Say hello.");
+        assert_eq!(library.copied(), [(4, "Say hello.".into())]);
+        assert!(!is_open(cx));
+    }
+
+    #[gpui::test]
+    fn does_not_happen_when_saving_fails(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (launcher, cx) = open(library.clone(), cx);
+
+        press("tab tab x", cx);
+        *library.broken.lock().unwrap() = true;
+        press("primary-enter", cx);
+
+        assert!(is_open(cx));
+        assert!(has_drafts(&launcher, cx));
+        assert_eq!(library.copied(), []);
     }
 
     #[gpui::test]
@@ -258,6 +294,58 @@ mod copy {
         assert_eq!(library.copied(), []);
         assert_eq!(page(&launcher, cx), Default::default());
         assert!(is_open(cx));
+    }
+
+    #[gpui::test]
+    fn takes_a_prompt_by_its_number_from_anywhere(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (_, cx) = open(library.clone(), cx);
+
+        press("tab tab primary-2", cx);
+
+        assert_eq!(library.copied(), [(2, "Write a commit message.".into())]);
+        assert!(!is_open(cx));
+    }
+
+    #[gpui::test]
+    fn numbers_the_first_nine_prompts(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(&[(None, "Say hello."); 10]);
+        let (launcher, cx) = open(library.clone(), cx);
+        let nine = (1..=9).map(Some);
+        assert_eq!(
+            numbers(&launcher, cx),
+            nine.chain([None]).collect::<Vec<_>>()
+        );
+
+        for number in 1..=9 {
+            let (_, cx) = open(library.clone(), cx);
+            press(&format!("primary-{number}"), cx);
+            assert_eq!(library.copied().last().unwrap().0, number);
+        }
+    }
+
+    #[gpui::test]
+    fn numbers_only_what_can_be_copied(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (launcher, cx) = open(library.clone(), cx);
+
+        press("tab tab primary-a backspace primary-n", cx);
+        assert_eq!(numbers(&launcher, cx), [None, None, Some(2), Some(3)]);
+
+        press("primary-1 x", cx);
+        assert_eq!(page(&launcher, cx), ("".into(), "x".into()));
+        assert_eq!(library.copied(), []);
+    }
+
+    #[gpui::test]
+    fn takes_a_number_from_a_search_that_is_still_running(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (_, cx) = open(library.clone(), cx);
+
+        press_without_waiting("r", cx);
+        press("primary-2", cx);
+
+        assert_eq!(library.copied(), [(3, "Explain this error.".into())]);
     }
 }
 
@@ -346,7 +434,7 @@ mod drafts {
         let library = FakeLibrary::with(PROMPTS);
         let (_, cx) = open(library.clone(), cx);
 
-        press("tab tab x escape", cx);
+        press("tab tab x primary-w", cx);
 
         assert!(!is_open(cx));
         assert_eq!(library.bodies()[0], "Find bugs.");
@@ -607,6 +695,112 @@ mod save {
         );
         press("primary-f down", cx);
         assert_eq!(failure(&launcher, cx), None);
+    }
+}
+
+mod cancel {
+    use super::*;
+
+    #[gpui::test]
+    fn drops_your_changes_and_then_closes_the_window(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (launcher, cx) = open(library.clone(), cx);
+
+        press("down tab tab x escape", cx);
+        assert!(is_open(cx));
+        assert!(!has_drafts(&launcher, cx));
+        assert_eq!(page(&launcher, cx).1, "Write a commit message.");
+        press("escape", cx);
+
+        assert!(!is_open(cx));
+        assert_eq!(library.bodies()[1], "Write a commit message.");
+    }
+
+    #[gpui::test]
+    fn leaves_the_changes_to_other_prompts(cx: &mut TestAppContext) {
+        let (launcher, cx) = open(FakeLibrary::with(PROMPTS), cx);
+
+        press("tab tab x primary-f down tab tab y escape up", cx);
+
+        assert_eq!(page(&launcher, cx).1, "xFind bugs.");
+    }
+
+    #[gpui::test]
+    fn goes_back_to_the_search(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (_, cx) = open(library.clone(), cx);
+
+        press("down tab tab x escape enter", cx);
+
+        assert_eq!(library.copied(), [(2, "Write a commit message.".into())]);
+    }
+
+    #[gpui::test]
+    fn drops_a_new_prompt_even_a_blank_one(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (launcher, cx) = open(library.clone(), cx);
+
+        press("primary-n escape", cx);
+        assert_eq!(page(&launcher, cx).0, "Review");
+        press("primary-n x escape", cx);
+        assert_eq!(page(&launcher, cx).0, "Review");
+
+        assert!(is_open(cx));
+        assert_eq!(library.bodies().len(), 3);
+    }
+
+    #[gpui::test]
+    fn comes_too_late_for_a_save_in_progress(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (_, cx) = open(library.clone(), cx);
+
+        press("tab tab x", cx);
+        cx.update(|window, cx| window.dispatch_action(Box::new(Save), cx));
+        press("escape", cx);
+
+        assert!(!is_open(cx));
+        assert_eq!(library.bodies()[0], "xFind bugs.");
+    }
+
+    #[gpui::test]
+    fn calls_off_a_copy_that_waits_for_the_prompts_to_load(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (launcher, cx) = open(library.clone(), cx);
+
+        press("tab tab x", cx);
+        launcher.update_in(cx, |launcher, window, cx| {
+            let card = Card::Saved(1);
+            launcher.find(Some(Place { card, caret: None }), window, cx);
+            launcher.stay = true;
+            launcher.copy(&Copy, window, cx);
+            launcher.cancel(&Cancel, window, cx);
+        });
+
+        assert!(is_open(cx));
+        assert_eq!(page(&launcher, cx).1, "Find bugs.");
+        assert_eq!(library.copied(), []);
+    }
+
+    #[gpui::test]
+    fn takes_a_double_click_as_one(cx: &mut TestAppContext) {
+        let (launcher, cx) = open(FakeLibrary::with(PROMPTS), cx);
+
+        press("tab tab x primary-n y", cx);
+        let size = cx.update(|window, _| window.viewport_size());
+        let position = gpui::point(size.width - gpui::px(210.), size.height - gpui::px(22.));
+        for click_count in [1, 2] {
+            cx.simulate_event(MouseDownEvent {
+                position,
+                click_count,
+                ..Default::default()
+            });
+            cx.simulate_event(MouseUpEvent {
+                position,
+                click_count,
+                ..Default::default()
+            });
+            assert_eq!(page(&launcher, cx).1, "xFind bugs.");
+        }
     }
 }
 

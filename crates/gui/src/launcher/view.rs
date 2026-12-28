@@ -6,10 +6,10 @@ use gpui::{
 };
 use gpui_base::input::{Input, InputBaseState, InputEditorStyle, InputModeKind, Textarea};
 
-use super::{Card, ConfirmDelete, Copy, Delete, Dismiss, Launcher, NewPrompt, Save};
+use super::{Cancel, Card, ConfirmDelete, Copy, Delete, Launcher, NewPrompt};
 use crate::{
     frame,
-    theme::{PLUS, Palette, SEARCH, TRASH},
+    theme::{PENCIL, PLUS, Palette, SEARCH, TRASH},
 };
 
 /// Enough of a prompt to fill its line in the list.
@@ -29,8 +29,10 @@ impl Render for Launcher {
             } else {
                 "Launcher"
             })
+            .on_action(cx.listener(Self::cancel))
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::copy_number))
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::new_prompt))
             .on_action(cx.listener(Self::delete))
@@ -125,7 +127,8 @@ impl Launcher {
     fn render_card(&self, card: Card, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let selected = self.selected == Some(card);
         let edited = self.drafts.contains_key(&card);
-        let (key, label, snippet, copies) = match self.prompt(card) {
+        let copy_keys = self.number(card).map(|number| keys(&number.to_string()));
+        let (key, label, snippet) = match self.prompt(card) {
             Some(prompt) => (
                 prompt.id.to_string(),
                 prompt.label.clone(),
@@ -133,21 +136,22 @@ impl Launcher {
                     &prompt.body,
                     prompt.title.is_none().then_some(&prompt.label),
                 ),
-                Some(prompt.copy_count)
-                    .filter(|copies| *copies > 0)
-                    .map(|copies| copies.to_string()),
             ),
             None => (
                 "new".to_owned(),
                 "New prompt".to_owned(),
                 snippet(&self.content(card).1, None),
-                None,
             ),
         };
+        let hint = [
+            edited.then(|| "Edited".to_owned()),
+            copy_keys.as_ref().map(|keys| format!("{keys} copies it")),
+        ];
         div()
             .id(SharedString::from(key))
             .role(Role::ListBoxOption)
             .aria_label(label.clone())
+            .aria_description(hint.into_iter().flatten().collect::<Vec<_>>().join(", "))
             .aria_selected(selected)
             .w_full()
             .h(px(50.))
@@ -177,12 +181,12 @@ impl Launcher {
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(label),
                             )
-                            .when(edited, |row| row.child(dot(palette)))
-                            .children(copies.map(|copies| {
+                            .when(edited, |row| row.child(pencil(palette).size(px(12.))))
+                            .children(copy_keys.map(|keys| {
                                 div()
                                     .text_size(px(11.5))
-                                    .text_color(palette.faint)
-                                    .child(copies)
+                                    .text_color(palette.secondary)
+                                    .child(keys)
                             })),
                     )
                     .child(
@@ -302,9 +306,11 @@ impl Launcher {
         if self.confirming_delete {
             return footer
                 .child(status("Delete for good?".into()))
-                .child(button("cancel-delete", "Cancel", "Esc", palette).on_click(
-                    cx.listener(|this, _, window, cx| this.dismiss(&Dismiss, window, cx)),
-                ))
+                .child(
+                    button("cancel-delete", "Cancel", "Esc", palette).on_click(
+                        cx.listener(|this, _, window, cx| this.cancel(&Cancel, window, cx)),
+                    ),
+                )
                 .child(
                     button("confirm-delete", "Delete", "↵", palette)
                         .text_color(palette.red)
@@ -319,12 +325,11 @@ impl Launcher {
                 .whitespace_normal()
                 .line_clamp(3)
                 .text_color(palette.red)
-        } else if let Some(card) = self.selected.filter(|card| self.drafts.contains_key(card)) {
-            let edited = match card {
-                Card::New => "Not saved",
-                Card::Saved(_) => "Edited",
-            };
-            status(edited.into()).text_color(palette.amber)
+        } else if self
+            .selected
+            .is_some_and(|card| self.drafts.contains_key(&card))
+        {
+            div().flex_1().child(pencil(palette).size(px(14.)))
         } else {
             let copies = self
                 .selected
@@ -338,26 +343,39 @@ impl Launcher {
         } else {
             keys("↵")
         };
+        // A click can put another of these buttons under the mouse, and the second click
+        // of a double-click wasn't meant for it.
         footer
             .child(status)
-            .when(self.savable().is_some(), |footer| {
+            .when(self.editing().is_some(), |footer| {
                 footer.child(
-                    button("save", "Save", &keys("S"), palette)
-                        .on_click(cx.listener(|this, _, window, cx| this.save(&Save, window, cx))),
-                )
-            })
-            .when(self.copyable().is_some(), |footer| {
-                footer.child(
-                    button("copy", "Copy", &copy_keys, palette)
-                        // Saving or deleting can put this button under the mouse, and the
-                        // second click of a double-click wasn't meant for it.
-                        .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                    button("cancel", "Cancel", "Esc", palette).on_click(cx.listener(
+                        |this, event: &ClickEvent, window, cx| {
                             if event.click_count() == 1 {
-                                this.copy(&Copy, window, cx);
+                                this.cancel(&Cancel, window, cx);
                             }
-                        })),
+                        },
+                    )),
                 )
             })
+            .when(
+                self.selected.is_some_and(|card| self.has_text(card)),
+                |footer| {
+                    let label = match self.editing() {
+                        Some(_) => "Save and Copy",
+                        None => "Copy",
+                    };
+                    footer.child(
+                        button("copy", label, &copy_keys, palette).on_click(cx.listener(
+                            |this, event: &ClickEvent, window, cx| {
+                                if event.click_count() == 1 {
+                                    this.copy(&Copy, window, cx);
+                                }
+                            },
+                        )),
+                    )
+                },
+            )
     }
 }
 
@@ -385,12 +403,9 @@ fn icon(path: &'static str, palette: Palette) -> impl IntoElement {
         .text_color(palette.secondary)
 }
 
-fn dot(palette: Palette) -> impl IntoElement {
-    div()
-        .size(px(6.))
-        .flex_none()
-        .rounded_full()
-        .bg(palette.amber)
+/// Marks what you changed and haven't saved.
+fn pencil(palette: Palette) -> gpui::Svg {
+    svg().path(PENCIL).flex_none().text_color(palette.amber)
 }
 
 fn status(text: SharedString) -> gpui::Div {
