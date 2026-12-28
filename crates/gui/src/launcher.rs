@@ -254,8 +254,16 @@ impl Launcher {
             cx.subscribe(&text, |this, _, event, cx| {
                 this.edited(Field::Text, event, cx);
             }),
-            cx.subscribe(&tags, |this, _, event, cx| {
+            cx.subscribe_in(&tags, window, |this, tags, event, window, cx| {
                 this.edited(Field::Tags, event, cx);
+                // The field also loses the keyboard to another app, but keeps the focus.
+                let left =
+                    matches!(event, InputEvent::Blur) && !tags.focus_handle(cx).is_focused(window);
+                if left {
+                    tags.update(cx, |field, cx| {
+                        let _ = field.set_tokens(tag_content(&field.value(), None), cx);
+                    });
+                }
             }),
             cx.observe_window_appearance(window, |_, window, cx| {
                 theme::apply(window.appearance(), cx);
@@ -714,6 +722,7 @@ impl Launcher {
         let changed_elsewhere = self.prompt(card).is_some_and(|old| {
             sent.title.is_none() && old.title != prompt.title
                 || sent.text.is_none() && old.body != prompt.body
+                || sent.tags.is_none() && old.tags != prompt.tags
         });
         let mut draft = self.drafts.remove(&card).unwrap_or_default();
         if self.selected == Some(card) {
@@ -739,8 +748,8 @@ impl Launcher {
                 self.prompts.insert(row, prompt);
             }
         }
-        self.scroll_to_selected();
         self.update_filters(cx);
+        self.scroll_to_selected();
         if changed_elsewhere {
             self.refresh(window, cx);
         }

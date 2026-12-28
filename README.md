@@ -116,8 +116,8 @@ end, `!word` to exclude, and `a | b` for either. A capital letter makes its word
 case-sensitive.
 
 Tags are single words, separated by spaces or commas and saved in lowercase. The
-search looks at them too. `list --tags` keeps only prompts with all of the given
-tags.
+search looks at them too, whatever the case. `list --tags` keeps only prompts with
+all of the given tags.
 
 Prompts are stored in `~/.local/share/cuecard/library.sqlite3` on Linux and
 `~/Library/Application Support/cuecard/library.sqlite3` on macOS. Set

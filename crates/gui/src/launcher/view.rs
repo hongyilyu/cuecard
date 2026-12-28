@@ -274,6 +274,7 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let corners = frame::window_corners(window);
+        let tagging = self.tags.focus_handle(cx).is_focused(window);
         div()
             .flex_1()
             .min_w_0()
@@ -333,7 +334,12 @@ impl Launcher {
                             .line_height(px(20.))
                             .text_color(palette.secondary)
                             .child(Input::new(&self.tags).token(move |tag, _, _| {
-                                tag_label(tag.token().label().clone(), palette).bg(palette.selected)
+                                let selected = tagging && tag.is_selected();
+                                tag_label(tag.token().label().clone(), palette).bg(if selected {
+                                    palette.highlight
+                                } else {
+                                    palette.selected
+                                })
                             })),
                     ),
                 None => page.child(

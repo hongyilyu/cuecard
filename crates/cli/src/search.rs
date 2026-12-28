@@ -1,7 +1,5 @@
 //! fzf's extended search syntax, matched against a prompt's title, tags and text.
 
-use std::iter;
-
 use nucleo_matcher::{
     Matcher, Utf32Str,
     pattern::{Atom, AtomKind, CaseMatching, Normalization},
@@ -9,7 +7,14 @@ use nucleo_matcher::{
 
 /// Every group must match. A group matches when any of its terms does.
 pub struct Query {
-    groups: Vec<Vec<Atom>>,
+    groups: Vec<Vec<Term>>,
+}
+
+struct Term {
+    /// For the title and the text.
+    text: Atom,
+    /// For the tags. Those are saved in lowercase, so capitals don't matter.
+    tag: Atom,
 }
 
 /// How well a prompt matched. Greater is better.
@@ -22,7 +27,7 @@ pub struct Relevance {
 
 impl Query {
     pub fn parse(query: &str) -> Self {
-        let mut groups: Vec<Vec<Atom>> = Vec::new();
+        let mut groups: Vec<Vec<Term>> = Vec::new();
         let mut joins_previous = false;
         let mut after_bar = false;
         for word in words(query) {
@@ -34,9 +39,12 @@ impl Query {
             }
             // nucleo keeps the backslash when the word has non-ASCII letters.
             let word = word.replace(r"\ ", " ");
-            let term = Atom::parse(&word, CaseMatching::Smart, Normalization::Smart);
+            let term = Term {
+                text: Atom::parse(&word, CaseMatching::Smart, Normalization::Smart),
+                tag: Atom::parse(&word, CaseMatching::Ignore, Normalization::Smart),
+            };
             // An operator with no word yet is a term still being typed.
-            if !term.needle_text().is_empty() {
+            if !term.text.needle_text().is_empty() {
                 match groups.last_mut() {
                     Some(group) if joins_previous => group.push(term),
                     _ => groups.push(vec![term]),
@@ -55,16 +63,17 @@ impl Query {
         tags: &[String],
         body: &str,
     ) -> Option<Relevance> {
-        let names = iter::once(title.unwrap_or_default())
-            .chain(tags.iter().map(String::as_str))
-            .map(|name| name.chars().collect())
+        let title = title.unwrap_or_default().chars().collect::<Vec<_>>();
+        let tags = tags
+            .iter()
+            .map(|tag| tag.chars().collect())
             .collect::<Vec<Vec<_>>>();
         let body = body.chars().collect::<Vec<_>>();
         let mut relevance = Relevance::default();
         for group in &self.groups {
             let best = group
                 .iter()
-                .filter_map(|term| term_relevance(term, &names, &body, matcher))
+                .filter_map(|term| term_relevance(term, &title, &tags, &body, matcher))
                 .max()?;
             relevance.score += best.score;
             relevance.name_score += best.name_score;
@@ -73,23 +82,26 @@ impl Query {
     }
 }
 
-/// `names` are the title and the tags.
 fn term_relevance(
-    term: &Atom,
-    names: &[Vec<char>],
+    term: &Term,
+    title: &[char],
+    tags: &[Vec<char>],
     body: &[char],
     matcher: &mut Matcher,
 ) -> Option<Relevance> {
-    let name_scores = names
+    let title_score = score(&term.text, title, matcher);
+    let body_score = score(&term.text, body, matcher);
+    let tag_scores = tags
         .iter()
-        .map(|name| score(term, name, matcher))
+        .map(|tag| score(&term.tag, tag, matcher))
         .collect::<Vec<_>>();
-    let body_score = score(term, body, matcher);
     // An exclusion has to hold for all of them.
-    if term.negative && (name_scores.contains(&None) || body_score.is_none()) {
+    if term.text.negative
+        && (title_score.is_none() || body_score.is_none() || tag_scores.contains(&None))
+    {
         return None;
     }
-    let name_score = name_scores.into_iter().flatten().max();
+    let name_score = title_score.max(tag_scores.into_iter().flatten().max());
     Some(Relevance {
         score: name_score.max(body_score)?.into(),
         name_score: name_score.unwrap_or_default().into(),
@@ -273,6 +285,16 @@ mod tests {
         let tag = tagged_relevance("commit", None, &["commit"], "text");
         let body = tagged_relevance("commit", None, &["notes"], "commit");
         assert!(tag > body);
+    }
+
+    #[test]
+    fn capitals_do_not_matter_for_tags() {
+        let finds = |query| tagged_relevance(query, TITLE, &["aws"], BODY).is_some();
+        assert!(finds("AWS"));
+        assert!(finds("^Aws$"));
+        assert!(!finds("!AWS"));
+        assert!(!finds("CODE"), "it does for the title");
+        assert!(finds("!CODE"));
     }
 
     #[test]

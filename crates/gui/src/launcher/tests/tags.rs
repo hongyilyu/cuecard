@@ -79,6 +79,38 @@ fn are_shown_as_they_are_saved(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn turn_into_one_piece_when_you_leave_them(cx: &mut TestAppContext) {
+    let (launcher, cx) = open(FakeLibrary::with(PROMPTS), cx);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+
+    press("primary-t", cx);
+    cx.simulate_input("cod");
+    cx.deactivate_window();
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert_eq!(pieces(&launcher, cx), [""; 0], "that was only another app");
+    press("e tab", cx);
+
+    assert_eq!(pieces(&launcher, cx), ["code"]);
+}
+
+#[gpui::test]
+fn added_elsewhere_are_not_yours_to_undo(cx: &mut TestAppContext) {
+    let library = FakeLibrary::with(PROMPTS);
+    let (launcher, cx) = open(library.clone(), cx);
+
+    press("tab !", cx);
+    library.edit(1, None, Some("git"), None).unwrap();
+    press("primary-s primary-t", cx);
+    assert_eq!(tags(&launcher, cx), "git ");
+    press("primary-z", cx);
+
+    assert_eq!(tags(&launcher, cx), "git ");
+    assert!(!has_drafts(&launcher, cx));
+}
+
+#[gpui::test]
 fn can_be_added_right_after_writing_a_new_prompt(cx: &mut TestAppContext) {
     let library = FakeLibrary::with(PROMPTS);
     let (launcher, cx) = open(library.clone(), cx);
@@ -251,8 +283,22 @@ fn come_into_view_with_the_prompt_you_are_on(cx: &mut TestAppContext) {
     assert_eq!(list, gpui::px(0.));
     assert!(tags < gpui::px(0.), "the tag is out of view");
     press("ctrl-tab", cx);
-
     assert!(offsets(cx).0 < gpui::px(0.), "the prompt is out of view");
+}
+
+#[gpui::test]
+fn keep_the_prompt_in_view_when_the_last_one_goes(cx: &mut TestAppContext) {
+    let library = FakeLibrary::with(&[(None, "Say hello."); 60]);
+    library.edit(60, None, Some("git"), None).unwrap();
+    let (launcher, cx) = open(library, cx);
+
+    press("ctrl-tab primary-t primary-a backspace enter", cx);
+
+    launcher.read_with(cx, |launcher, _| {
+        assert_eq!(launcher.selected, Some(Card::Saved(60)));
+        let offset = launcher.list.0.borrow().base_handle.offset().y;
+        assert!(offset < gpui::px(0.), "the prompt is out of view");
+    });
 }
 
 #[gpui::test]
