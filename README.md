@@ -3,8 +3,8 @@
 Cuecard is a local prompt library for macOS and Linux. The goal is to open a
 small window, find a saved prompt, and copy it in a few keystrokes.
 
-**Project status** — The `cuecard` command and the desktop app work. See the
-[product roadmap](docs/roadmap.md) for what comes next.
+**Project status** — The `cuecard` command, the desktop app and the Raycast
+extension work. See the [product roadmap](docs/roadmap.md) for what comes next.
 
 ## Build and run
 
@@ -77,6 +77,25 @@ saving it, select it all and copy it as in any other app.
 
 On Linux, the shortcut that opens Cuecard also brings the window forward when it
 is behind another one, and dismisses it when it is in front with nothing unsaved.
+
+## Raycast extension
+
+On macOS you can find and copy prompts from [Raycast](https://www.raycast.com)
+without opening the app. Install the desktop app or the `cuecard` command first,
+and Node.js 22.22.2 or later. Then add the extension to Raycast:
+
+```sh
+cd raycast
+npm ci
+npm run dev
+```
+
+Press Ctrl+C once **Search Prompts** shows up in Raycast. The extension stays.
+Run these again when the `raycast` folder has changed.
+
+Type to search, press ⌘P to list only the prompts with one tag, and press ↵ to
+copy. Search, order and copy counts are the same as in the desktop app. To write
+or change a prompt, use the app.
 
 ## Command line
 
@@ -153,9 +172,8 @@ something else or log out.
 | `cuecard` | [cuecard-cli](crates/cli) | Non-interactive commands, JSON output, SQLite storage, search, ranking, and clipboard access |
 | `cuecard-gui` | [cuecard-gui](crates/gui) | GPUI window, keyboard navigation, selection, and in-memory drafts |
 
-The desktop app invokes the CLI as a subprocess. Only the CLI accesses the
-database. This gives other launchers the same interface as the
-desktop app.
+The desktop app and the [Raycast extension](raycast) invoke the CLI as a
+subprocess. Only the CLI accesses the database.
 
 ## Development checks
 
@@ -163,6 +181,7 @@ desktop app.
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
+(cd raycast && npm ci && npm run build)
 ```
 
 The clipboard test needs a display and replaces what is on its clipboard, so it

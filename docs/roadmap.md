@@ -62,6 +62,12 @@ logic, so the MVP needs no separate core crate.
   and in-memory drafts. It invokes the CLI as a subprocess for all library
   and clipboard operations.
 
+## Raycast extension
+
+On macOS, Raycast can search the library, filter by tag and copy a prompt. It
+runs the CLI like the desktop app does, so the order and the copy counts are the
+same. It does not write, edit or delete prompts.
+
 ## Post-MVP
 
 ### Agent integration
@@ -77,7 +83,6 @@ suggest additions.
 
 ### Other planned features
 
-- **Raycast extension** — Access Cuecard from Raycast through the existing CLI.
 - **Pinning** — Keep selected prompts within reach regardless of copy count.
 - **Templates** — Fill in variables and placeholders when reusing a prompt.
 - **Sync** — Synchronize prompt libraries across devices.
