@@ -35,11 +35,14 @@ enum Command {
     List {
         /// Keep only prompts matching this fzf search
         ///
-        /// Words match fuzzily in the title or the text, and all of them must
-        /// match. Use 'word for an exact match, ^word and word$ for the start and
-        /// end, !word to exclude, and a | b for either.
+        /// Words match fuzzily in the title, the tags or the text, and all of them
+        /// must match. Use 'word for an exact match, ^word and word$ for the start
+        /// and end, !word to exclude, and a | b for either.
         #[arg(long, default_value = "", allow_hyphen_values = true)]
         query: String,
+        /// Keep only prompts with all of these tags, like "git review"
+        #[arg(long, default_value = "", allow_hyphen_values = true)]
+        tags: String,
     },
     /// Show one prompt
     Show {
@@ -51,8 +54,11 @@ enum Command {
         /// What lists call the prompt, instead of its first non-blank line
         #[arg(long, allow_hyphen_values = true)]
         title: Option<String>,
+        /// Tags to find the prompt by, separated by spaces or commas
+        #[arg(long, default_value = "", allow_hyphen_values = true)]
+        tags: String,
     },
-    /// Change a saved prompt's title, text or both
+    /// Change a saved prompt's title, tags or text
     Edit {
         /// The prompt's ID, as shown by `list`
         id: i64,
@@ -84,6 +90,9 @@ struct EditArgs {
     /// The new title. A blank one removes it
     #[arg(long, allow_hyphen_values = true)]
     title: Option<String>,
+    /// The new tags, in place of the old ones. A blank value removes them
+    #[arg(long, allow_hyphen_values = true)]
+    tags: Option<String>,
     /// Replace the text with standard input
     #[arg(long)]
     stdin: bool,
@@ -115,15 +124,20 @@ fn main() -> ExitCode {
 
 fn run(command: Command) -> Result<(), Error> {
     match command {
-        Command::List { query } => print(&open_library()?.list(&query)?),
+        Command::List { query, tags } => print(&open_library()?.list(&query, &tags)?),
         Command::Show { id } => print(&open_library()?.show(id)?),
-        Command::Add { title } => {
+        Command::Add { title, tags } => {
             let body = read_stdin()?;
-            print(&open_library()?.add(title.as_deref(), &body)?)
+            print(&open_library()?.add(title.as_deref(), &tags, &body)?)
         }
         Command::Edit { id, changes } => {
             let body = changes.stdin.then(read_stdin).transpose()?;
-            print(&open_library()?.edit(id, changes.title.as_deref(), body.as_deref())?)
+            print(&open_library()?.edit(
+                id,
+                changes.title.as_deref(),
+                changes.tags.as_deref(),
+                body.as_deref(),
+            )?)
         }
         Command::Delete { id } => print(&open_library()?.delete(id)?),
         Command::Copy { id, stdin } => {

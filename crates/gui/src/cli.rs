@@ -18,6 +18,7 @@ pub struct Prompt {
     /// What to call the prompt in the list: its title, or else its first non-blank line.
     pub label: String,
     pub body: String,
+    pub tags: Vec<String>,
     pub copy_count: i64,
 }
 
@@ -38,9 +39,15 @@ pub enum Error {
 pub trait Library: Send + Sync + 'static {
     /// Prompts matching `query`, best first. An empty query lists them all.
     fn list(&self, query: &str) -> Result<Vec<Prompt>, Error>;
-    fn add(&self, title: &str, body: &str) -> Result<Prompt, Error>;
-    /// `None` leaves the saved title or text as it is.
-    fn edit(&self, id: i64, title: Option<&str>, body: Option<&str>) -> Result<Prompt, Error>;
+    fn add(&self, title: &str, tags: &str, body: &str) -> Result<Prompt, Error>;
+    /// `None` leaves what is saved as it is.
+    fn edit(
+        &self,
+        id: i64,
+        title: Option<&str>,
+        tags: Option<&str>,
+        body: Option<&str>,
+    ) -> Result<Prompt, Error>;
     fn delete(&self, id: i64) -> Result<Prompt, Error>;
     /// Puts `text` on the clipboard and counts the copy, leaving the saved text alone.
     fn copy(&self, id: i64, text: &str) -> Result<Prompt, Error>;
@@ -94,15 +101,24 @@ impl Library for Cli {
         self.run(&["list", "--query", query], "")
     }
 
-    fn add(&self, title: &str, body: &str) -> Result<Prompt, Error> {
-        self.run(&["add", "--title", title], body)
+    fn add(&self, title: &str, tags: &str, body: &str) -> Result<Prompt, Error> {
+        self.run(&["add", "--title", title, "--tags", tags], body)
     }
 
-    fn edit(&self, id: i64, title: Option<&str>, body: Option<&str>) -> Result<Prompt, Error> {
+    fn edit(
+        &self,
+        id: i64,
+        title: Option<&str>,
+        tags: Option<&str>,
+        body: Option<&str>,
+    ) -> Result<Prompt, Error> {
         let id = id.to_string();
         let mut args = vec!["edit", &id];
         if let Some(title) = title {
             args.extend(["--title", title]);
+        }
+        if let Some(tags) = tags {
+            args.extend(["--tags", tags]);
         }
         if body.is_some() {
             args.push("--stdin");
@@ -149,7 +165,7 @@ if [ "$1" = delete ]; then
     echo '{"error":{"code":"library","message":"the disk is full"}}' >&2
     exit 1
 fi
-prompt=$(printf '{"id":7,"title":"%s","label":"","body":"%s","copy_count":0}' "$*" "$(cat)")
+prompt=$(printf '{"id":7,"title":"%s","label":"","body":"%s","tags":[],"copy_count":0}' "$*" "$(cat)")
 if [ "$1" = list ]; then echo "[$prompt]"; else echo "$prompt"; fi
 "#,
         )
@@ -160,14 +176,16 @@ if [ "$1" = list ]; then echo "[$prompt]"; else echo "$prompt"; fi
 
         let found = cli.list("bugs").unwrap().remove(0);
         assert_eq!(given(found), ("list --query bugs".into(), "".into()));
-        let added = cli.add("Review", "Find bugs.").unwrap();
+        let added = cli.add("Review", "#git", "Find bugs.").unwrap();
         assert_eq!(
             given(added),
-            ("add --title Review".into(), "Find bugs.".into())
+            ("add --title Review --tags #git".into(), "Find bugs.".into())
         );
-        let renamed = cli.edit(7, Some("Review"), None).unwrap();
+        let renamed = cli.edit(7, Some("Review"), None, None).unwrap();
         assert_eq!(given(renamed), ("edit 7 --title Review".into(), "".into()));
-        let rewritten = cli.edit(7, None, Some("Find bugs.")).unwrap();
+        let tagged = cli.edit(7, None, Some("#git"), None).unwrap();
+        assert_eq!(given(tagged), ("edit 7 --tags #git".into(), "".into()));
+        let rewritten = cli.edit(7, None, None, Some("Find bugs.")).unwrap();
         assert_eq!(
             given(rewritten),
             ("edit 7 --stdin".into(), "Find bugs.".into())

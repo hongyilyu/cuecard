@@ -1,5 +1,7 @@
 //! The Cuecard window: find a prompt on the left, read or change it on the right.
 
+mod draft;
+mod filter;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -13,11 +15,13 @@ use std::{
 };
 
 use gpui::{
-    Action, App, AppContext, Context, Entity, Focusable, KeyBinding, Pixels, Role, ScrollStrategy,
-    SharedString, Size, Subscription, Task, UniformListScrollHandle, Window, actions,
+    Action, App, AppContext, Context, Entity, EntityInputHandler, Focusable, KeyBinding, Pixels,
+    Role, ScrollHandle, ScrollStrategy, SharedString, Size, Subscription, Task,
+    UniformListScrollHandle, Window, actions,
 };
 use gpui_base::input::{InputAccessibility, InputEvent, InputState, TextareaState};
 
+use self::draft::{Content, Draft, separates_tags, tag_content, tag_names};
 use crate::{
     cli::{Error, Library, Prompt},
     theme,
@@ -35,9 +39,12 @@ actions!(
         ConfirmDelete,
         SelectPrevious,
         SelectNext,
+        PreviousTag,
+        NextTag,
         EditSearch,
         EditTitle,
         EditText,
+        EditTags,
     ]
 );
 
@@ -70,6 +77,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(primary!("n"), NewPrompt, Some("Launcher")),
         KeyBinding::new(primary!("shift-backspace"), Delete, Some("Launcher")),
         KeyBinding::new(primary!("f"), EditSearch, Some("Launcher")),
+        KeyBinding::new(primary!("t"), EditTags, Some("Launcher")),
+        KeyBinding::new("ctrl-tab", NextTag, Some("Launcher")),
+        KeyBinding::new("ctrl-shift-tab", PreviousTag, Some("Launcher")),
     ]);
     let numbers: [_; NUMBERED] = [
         primary!("1"),
@@ -96,6 +106,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("down", EditText, Some("Title > Input")),
         KeyBinding::new("tab", EditText, Some("Title > Input")),
         KeyBinding::new("shift-tab", EditSearch, Some("Title > Input")),
+        KeyBinding::new("enter", Save, Some("Tags > Input")),
+        KeyBinding::new("tab", EditSearch, Some("Tags > Input")),
+        KeyBinding::new("shift-tab", EditText, Some("Tags > Input")),
         // Last, so that it wins over what Enter does in a field.
         KeyBinding::new("enter", ConfirmDelete, Some("Confirming > Input")),
         #[cfg(target_os = "linux")]
@@ -118,28 +131,6 @@ enum Which {
     Number(usize),
 }
 
-/// What you changed, and only that: saving a new title must not bring back text
-/// that has been changed elsewhere since.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Draft {
-    title: Option<String>,
-    text: Option<String>,
-}
-
-impl Draft {
-    /// Drops what is already saved. `None` means nothing is left.
-    fn unsaved(self, saved: Option<&Prompt>) -> Option<Self> {
-        let (title, text) = saved.map_or(("", ""), |prompt| {
-            (prompt.title.as_deref().unwrap_or_default(), &prompt.body)
-        });
-        let draft = Self {
-            title: self.title.filter(|new| new.trim() != title),
-            text: self.text.filter(|new| new != text),
-        };
-        (draft != Self::default()).then_some(draft)
-    }
-}
-
 /// What someone outside the window wants from it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Request {
@@ -159,6 +150,7 @@ pub enum Answer {
 pub struct Session {
     pub size: Option<Size<Pixels>>,
     query: String,
+    filter: Option<String>,
     place: Option<Place>,
     drafts: HashMap<Card, Draft>,
 }
@@ -174,6 +166,7 @@ struct Place {
 enum Field {
     Title,
     Text,
+    Tags,
 }
 
 pub struct Launcher {
@@ -181,8 +174,14 @@ pub struct Launcher {
     search: Entity<InputState>,
     title: Entity<InputState>,
     text: Entity<TextareaState>,
+    tags: Entity<InputState>,
     /// What the latest search found, best first.
     prompts: Vec<Prompt>,
+    /// The tag that listed prompts must have.
+    filter: Option<String>,
+    /// The list has a line of tags above it. That stays while a search finds only
+    /// untagged prompts, or the list would jump as you type.
+    has_tags: bool,
     /// The card on the right. Nothing is selected when a search finds nothing.
     selected: Option<Card>,
     /// Changes that aren't saved. They last until the window closes.
@@ -199,13 +198,16 @@ pub struct Launcher {
     copy_when_found: Option<Which>,
     /// The save, copy or deletion in progress. There is only ever one.
     working: Option<Task<()>>,
+    /// What that is saving.
+    saving: Option<(Card, Draft)>,
     /// The window was dismissed before that was done.
     dismiss_when_done: bool,
     /// Since when the window isn't in front. The library can change unseen then.
     behind: Option<Instant>,
     font: SharedString,
     list: UniformListScrollHandle,
-    _subscriptions: [Subscription; 5],
+    filter_row: ScrollHandle,
+    _subscriptions: [Subscription; 6],
 }
 
 impl Launcher {
@@ -223,6 +225,9 @@ impl Launcher {
                 // Undo goes back to the last pause instead of the very start.
                 .undo_group_interval(Duration::from_millis(500))
         });
+        let tags = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(format!("Add tags {}", view::keys("T")))
+        });
         search.update(cx, |search, cx| {
             search.set_accessibility(accessibility(Role::SearchInput, "Search prompts"));
             search.set_value(session.query, window, cx);
@@ -234,6 +239,9 @@ impl Launcher {
         text.update(cx, |text, _| {
             text.set_accessibility(accessibility(Role::MultilineTextInput, "Prompt text"));
         });
+        tags.update(cx, |tags, _| {
+            tags.set_accessibility(accessibility(Role::TextInput, "Tags"));
+        });
 
         let subscriptions = [
             cx.subscribe_in(&search, window, |this, _, event, window, cx| {
@@ -242,8 +250,19 @@ impl Launcher {
                     this.find(None, window, cx);
                 }
             }),
-            cx.subscribe(&title, |this, _, event, cx| this.edited(event, cx)),
-            cx.subscribe(&text, |this, _, event, cx| this.edited(event, cx)),
+            cx.subscribe(&title, |this, _, event, cx| {
+                this.edited(Field::Title, event, cx);
+            }),
+            cx.subscribe(&text, |this, _, event, cx| {
+                this.edited(Field::Text, event, cx);
+            }),
+            cx.subscribe_in(&tags, window, |this, tags, event, window, cx| {
+                this.edited(Field::Tags, event, cx);
+                // The field also loses the keyboard to another app, but keeps the focus.
+                if matches!(event, InputEvent::Blur) && !tags.focus_handle(cx).is_focused(window) {
+                    this.finish_tags(window, cx);
+                }
+            }),
             cx.observe_window_appearance(window, |_, window, cx| {
                 theme::apply(window.appearance(), cx);
                 cx.notify();
@@ -270,7 +289,10 @@ impl Launcher {
             search,
             title,
             text,
+            tags,
             prompts: Vec::new(),
+            has_tags: session.filter.is_some(),
+            filter: session.filter,
             selected: None,
             drafts: session.drafts,
             failure: None,
@@ -280,10 +302,12 @@ impl Launcher {
             stay: false,
             copy_when_found: None,
             working: None,
+            saving: None,
             dismiss_when_done: false,
             behind: None,
             font: theme::font(cx),
             list: UniformListScrollHandle::new(),
+            filter_row: ScrollHandle::new(),
             _subscriptions: subscriptions,
         };
         this.find(session.place, window, cx);
@@ -313,16 +337,20 @@ impl Launcher {
         // Wayland lets a new window take the keyboard, but not an old one.
         if cx.compositor_name() == "Wayland" && !in_front && self.working.is_none() {
             let (title, text) = (self.title.read(cx), self.text.read(cx));
+            let tags = self.tags.read(cx);
             let caret = if title.focus_handle(cx).is_focused(window) {
                 Some((Field::Title, title.selected_range()))
             } else if text.focus_handle(cx).is_focused(window) {
                 Some((Field::Text, text.selected_range()))
+            } else if tags.focus_handle(cx).is_focused(window) {
+                Some((Field::Tags, tags.selected_range()))
             } else {
                 None
             };
             return Answer::Replace(Session {
                 size: Some(window.window_bounds().get_bounds().size),
                 query: self.search.read(cx).value().to_string(),
+                filter: self.filter.take(),
                 place: self.selected.map(|card| Place { card, caret }),
                 drafts: mem::take(&mut self.drafts),
             });
@@ -371,6 +399,7 @@ impl Launcher {
         match found {
             Ok(prompts) => {
                 self.prompts = prompts;
+                self.update_filters(cx);
                 if mem::take(&mut self.load_failed) {
                     self.failure = None;
                 }
@@ -384,8 +413,7 @@ impl Launcher {
                 } else if let Some(place) = place {
                     self.go_to(place, window, cx);
                 } else {
-                    let best = self.prompts.first().map(|prompt| Card::Saved(prompt.id));
-                    self.select(best, window, cx);
+                    self.select(self.best(), window, cx);
                 }
                 match copy {
                     Some(Which::Selected) => self.copy(&Copy, window, cx),
@@ -414,6 +442,7 @@ impl Launcher {
             let draft = Draft {
                 title: Some(self.title.read(cx).value().to_string()),
                 text: Some(self.text.read(cx).value().to_string()),
+                tags: Some(self.tags.read(cx).value().to_string()),
             };
             self.drafts.insert(Card::New, draft);
             self.selected = Some(Card::New);
@@ -425,7 +454,7 @@ impl Launcher {
         let writing = self.selected == Some(Card::New) || self.drafts.contains_key(&Card::New);
         iter::once(Card::New)
             .filter(|_| writing)
-            .chain(self.prompts.iter().map(|prompt| Card::Saved(prompt.id)))
+            .chain(self.listed().map(|prompt| Card::Saved(prompt.id)))
             .collect()
     }
 
@@ -436,17 +465,20 @@ impl Launcher {
         }
     }
 
-    /// The card's title and text as you last left them.
-    fn content(&self, card: Card) -> (String, String) {
-        let prompt = self.prompt(card);
-        let draft = self.drafts.get(&card);
-        let title = draft
-            .and_then(|draft| draft.title.clone())
-            .or_else(|| prompt?.title.clone());
-        let text = draft
-            .and_then(|draft| draft.text.clone())
-            .or_else(|| Some(prompt?.body.clone()));
-        (title.unwrap_or_default(), text.unwrap_or_default())
+    /// The card's title, text and tags as you last left them.
+    fn content(&self, card: Card) -> Content {
+        let saved = self.prompt(card).map(Content::from).unwrap_or_default();
+        let draft = self.drafts.get(&card).cloned().unwrap_or_default();
+        let mut tags = draft.tags.unwrap_or(saved.tags);
+        // Another tag shouldn't join the last one.
+        if !tags.is_empty() && !tags.ends_with(separates_tags) {
+            tags.push(' ');
+        }
+        Content {
+            title: draft.title.unwrap_or(saved.title),
+            text: draft.text.unwrap_or(saved.text),
+            tags,
+        }
     }
 
     fn select(&mut self, card: Option<Card>, window: &mut Window, cx: &mut Context<Self>) {
@@ -454,14 +486,15 @@ impl Launcher {
         self.selected = card;
         // Setting a field's value this way isn't an edit: it sends no change and
         // starts a new undo history.
-        let (title, text) = card.map(|card| self.content(card)).unwrap_or_default();
+        let content = card.map(|card| self.content(card)).unwrap_or_default();
         self.title
-            .update(cx, |field, cx| field.set_value(title, window, cx));
+            .update(cx, |field, cx| field.set_value(content.title, window, cx));
         self.text
-            .update(cx, |field, cx| field.set_value(text, window, cx));
-        if let Some(row) = self.selected_row() {
-            self.list.scroll_to_item(row, ScrollStrategy::Nearest);
-        }
+            .update(cx, |field, cx| field.set_value(content.text, window, cx));
+        self.tags.update(cx, |field, cx| {
+            field.set_value(tag_content(&content.tags, None), window, cx);
+        });
+        self.scroll_to_selected();
         if card.is_none() {
             // The fields on the right are gone, and keys go nowhere without a focus.
             self.search
@@ -475,7 +508,7 @@ impl Launcher {
         let Some(card) = self.selected else {
             return;
         };
-        let (title, text) = self.content(card);
+        let Content { title, text, tags } = self.content(card);
         // A space at the end is dropped on saving, but you may be about to go on.
         if self.title.read(cx).value().trim() != title.trim() {
             self.title
@@ -484,6 +517,11 @@ impl Launcher {
         if self.text.read(cx).value() != text {
             self.text
                 .update(cx, |field, cx| field.set_value(text, window, cx));
+        }
+        if tag_names(&self.tags.read(cx).value()) != tag_names(&tags) {
+            self.tags.update(cx, |field, cx| {
+                field.set_value(tag_content(&tags, None), window, cx)
+            });
         }
         cx.notify();
     }
@@ -499,6 +537,12 @@ impl Launcher {
                 text.focus(window, cx);
                 text.set_selected_range(range, cx);
             }),
+            Some((Field::Tags, range)) => self.tags.update(cx, |tags, cx| {
+                tags.focus(window, cx);
+                // The caret can't go into a tag that is one piece.
+                let _ = tags.set_tokens(tag_content(&tags.value(), Some(range.clone())), cx);
+                tags.set_selected_range(range, cx);
+            }),
             None => {}
         }
     }
@@ -508,6 +552,12 @@ impl Launcher {
         self.stay = true;
         self.failure = None;
         self.select(Some(card), window, cx);
+    }
+
+    fn scroll_to_selected(&self) {
+        if let Some(row) = self.selected_row() {
+            self.list.scroll_to_item(row, ScrollStrategy::Nearest);
+        }
     }
 
     fn selected_row(&self) -> Option<usize> {
@@ -535,18 +585,29 @@ impl Launcher {
         }
     }
 
-    fn edited(&mut self, event: &InputEvent, cx: &mut Context<Self>) {
+    fn edited(&mut self, field: Field, event: &InputEvent, cx: &mut Context<Self>) {
         let (InputEvent::Change, Some(card)) = (event, self.selected) else {
             return;
         };
-        let draft = Draft {
-            title: Some(self.title.read(cx).value().to_string()),
-            text: Some(self.text.read(cx).value().to_string()),
-        };
-        match draft.unsaved(self.prompt(card)) {
-            Some(draft) => self.drafts.insert(card, draft),
-            None => self.drafts.remove(&card),
-        };
+        let mut draft = self.drafts.remove(&card).unwrap_or_default();
+        match field {
+            Field::Title => draft.title = Some(self.title.read(cx).value().to_string()),
+            Field::Text => draft.text = Some(self.text.read(cx).value().to_string()),
+            Field::Tags => {
+                let tags = self.tags.update(cx, |field, cx| {
+                    let (tags, selection) = (field.value(), field.selected_range());
+                    // Fails only while an input method is composing a word.
+                    let _ = field.set_tokens(tag_content(&tags, Some(selection)), cx);
+                    tags
+                });
+                draft.tags = Some(tags.to_string());
+            }
+        }
+        let saving = self.saving.clone().filter(|(saving, _)| *saving == card);
+        let saving = saving.map(|(_, sent)| sent).unwrap_or_default();
+        if let Some(draft) = draft.unsaved(self.prompt(card), &saving) {
+            self.drafts.insert(card, draft);
+        }
         self.failure = None;
         self.confirming_delete = false;
         cx.notify();
@@ -574,6 +635,12 @@ impl Launcher {
         self.text.update(cx, |text, cx| text.focus(window, cx));
     }
 
+    fn edit_tags(&mut self, _: &EditTags, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected.is_some() {
+            self.tags.update(cx, |tags, cx| tags.focus(window, cx));
+        }
+    }
+
     /// The selected card, if you are writing or changing it.
     fn editing(&self) -> Option<Card> {
         self.selected
@@ -582,11 +649,23 @@ impl Launcher {
 
     /// The library takes no blank prompts, and copying one is no use.
     fn has_text(&self, card: Card) -> bool {
-        !self.content(card).1.trim().is_empty()
+        !self.content(card).text.trim().is_empty()
     }
 
     fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
         self.save_then(|_, _, _, _| {}, window, cx);
+    }
+
+    /// Writes the tags the way they are saved, each as one piece, ready for another.
+    fn finish_tags(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tags.update(cx, |field, cx| {
+            let names = tag_names(&field.value());
+            let tags: String = names.iter().map(|tag| format!("{tag} ")).collect();
+            let composing = field.marked_text_range(window, cx).is_some();
+            if !composing && field.content() != tag_content(&tags, None) {
+                field.replace_all(tags, window, cx);
+            }
+        });
     }
 
     fn save_then(
@@ -595,34 +674,55 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(card) = self.editing().filter(|card| self.has_text(*card)) else {
+        // Not when it is done, as you may be typing the next tag by then.
+        self.finish_tags(window, cx);
+        let card = self.editing().filter(|card| self.has_text(*card));
+        let Some(card) = card.filter(|_| self.working.is_none()) else {
             return;
         };
-        let Draft { title, text } = self.drafts[&card].clone();
+        let sent = self.drafts[&card].clone();
+        let Draft { title, text, tags } = sent.clone();
+        self.saving = Some((card, sent.clone()));
         self.work(
             move |library| match card {
-                Card::New => library.add(&title.unwrap_or_default(), &text.unwrap_or_default()),
-                Card::Saved(id) => library.edit(id, title.as_deref(), text.as_deref()),
+                Card::New => library.add(
+                    &title.unwrap_or_default(),
+                    &tags.unwrap_or_default(),
+                    &text.unwrap_or_default(),
+                ),
+                Card::Saved(id) => {
+                    library.edit(id, title.as_deref(), tags.as_deref(), text.as_deref())
+                }
             },
             move |this, saved, window, cx| match saved {
                 Ok(prompt) => {
-                    this.saved(card, prompt.clone(), cx);
+                    this.saved(card, sent, prompt.clone(), window, cx);
                     then(this, prompt, window, cx);
                 }
-                Err(error) => this.fail("Couldn't save", &error, cx),
+                Err(error) => {
+                    this.settle(card, card);
+                    this.fail("Couldn't save", &error, cx);
+                }
             },
             window,
             cx,
         );
     }
 
-    fn saved(&mut self, card: Card, prompt: Prompt, cx: &mut Context<Self>) {
+    fn saved(
+        &mut self,
+        card: Card,
+        sent: Draft,
+        prompt: Prompt,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let saved = Card::Saved(prompt.id);
-        // Anything typed while saving is still unsaved.
-        let draft = self.drafts.remove(&card);
-        if let Some(draft) = draft.and_then(|draft| draft.unsaved(Some(&prompt))) {
-            self.drafts.insert(saved, draft);
-        }
+        let changed_elsewhere = self.prompt(card).is_some_and(|old| {
+            sent.title.is_none() && old.title != prompt.title
+                || sent.text.is_none() && old.body != prompt.body
+                || sent.tags.is_none() && old.tags != prompt.tags
+        });
         if self.selected == Some(card) {
             self.selected = Some(saved);
         }
@@ -635,10 +735,27 @@ impl Launcher {
                 self.prompts.insert(row, prompt);
             }
         }
-        if let Some(row) = self.selected_row() {
-            self.list.scroll_to_item(row, ScrollStrategy::Nearest);
+        self.settle(card, saved);
+        self.update_filters(cx);
+        self.scroll_to_selected();
+        if changed_elsewhere {
+            self.refresh(window, cx);
         }
         cx.notify();
+    }
+
+    /// Ends saving `card`, which is now `saved`. What you typed or undid meanwhile is
+    /// still unsaved.
+    fn settle(&mut self, card: Card, saved: Card) {
+        self.saving = None;
+        if saved != Card::New && self.prompt(saved).is_none() {
+            // The search no longer finds it, so there is nothing to compare with.
+            return;
+        }
+        let draft = self.drafts.remove(&card).unwrap_or_default();
+        if let Some(draft) = draft.unsaved(self.prompt(saved), &Draft::default()) {
+            self.drafts.insert(saved, draft);
+        }
     }
 
     /// Changes are saved first, so what you copy is always in the library too.
@@ -676,7 +793,7 @@ impl Launcher {
             self.copy_when_found = Some(Which::Number(*number));
             return;
         }
-        let prompt = self.prompts.get(number - 1);
+        let prompt = self.listed().nth(number - 1);
         let card = prompt.map(|prompt| Card::Saved(prompt.id));
         if let Some(card) = card.filter(|card| self.has_text(*card)) {
             self.pick(card, window, cx);
@@ -686,7 +803,7 @@ impl Launcher {
 
     /// The number that copies this card.
     fn number(&self, card: Card) -> Option<usize> {
-        let mut numbered = self.prompts.iter().take(NUMBERED);
+        let mut numbered = self.listed().take(NUMBERED);
         let row = numbered.position(|prompt| Card::Saved(prompt.id) == card)?;
         self.has_text(card).then_some(row + 1)
     }
@@ -723,6 +840,7 @@ impl Launcher {
         let was_selected = self.selected == Some(card);
         self.drafts.remove(&card);
         self.prompts.retain(|prompt| Card::Saved(prompt.id) != card);
+        self.update_filters(cx);
         if was_selected {
             self.selected = None;
             let cards = self.cards();

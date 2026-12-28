@@ -60,7 +60,9 @@ with Ctrl+C when the window closes. **Copy** always keeps it.
 | ⌘↵ | Copy and dismiss, from anywhere |
 | ⌘1 to ⌘9 | Copy the prompt with that number in the list and dismiss |
 | ⇥ | Go from the search to the title, then the text |
+| ⌘T | Go to the tags of the prompt. ↵ there saves |
 | ⌘F | Go back to the search |
+| ⌃⇥ | List only the prompts with the next tag. ⇧⌃⇥ goes back |
 | ⌘S | Save without copying |
 | ⌘N | Write a new prompt |
 | ⇧⌘⌫, then ↵ | Delete |
@@ -82,10 +84,13 @@ Install the command with `cargo install --path crates/cli --locked`.
 
 ```sh
 cuecard add --title "Code review" < review.md   # save a prompt
+cuecard add --tags "git review" < commit.md     # with tags to find it by
 cuecard list                                    # most copied first
 cuecard list --query "rvw diff"                 # most relevant first
+cuecard list --tags "git"                       # only what is tagged git
 cuecard show 1
 cuecard edit 1 --title "Review"                 # a blank title removes it
+cuecard edit 1 --tags "review"                  # replace the tags, "" removes them
 cuecard edit 1 --stdin < review.md              # replace the text
 cuecard copy 1                                  # copy the saved text
 cuecard copy 1 --stdin < draft.md               # copy a draft without saving it
@@ -96,7 +101,7 @@ Commands never ask for input. `list` prints a JSON array and the others print
 one prompt:
 
 ```json
-{"id":1,"title":null,"label":"Find bugs.","body":"Find bugs.\nBe brief.","copy_count":0}
+{"id":1,"title":null,"label":"Find bugs.","body":"Find bugs.\nBe brief.","tags":["review"],"copy_count":0}
 ```
 
 Failures print `{"error":{"code":"…","message":"…"}}` to standard error and exit
@@ -110,9 +115,16 @@ match. Use `'word` for an exact match, `^word` and `word$` for the start and
 end, `!word` to exclude, and `a | b` for either. A capital letter makes its word
 case-sensitive.
 
+Tags are single words, separated by spaces or commas and saved in lowercase. The
+search looks at them too, whatever the case. `list --tags` keeps only prompts with
+all of the given tags.
+
 Prompts are stored in `~/.local/share/cuecard/library.sqlite3` on Linux and
 `~/Library/Application Support/cuecard/library.sqlite3` on macOS. Set
 `CUECARD_DB` to a file path to use another library.
+
+The first change made by a newer Cuecard can upgrade the library, and older ones
+then refuse it. So update the desktop app and the command together.
 
 On Linux, copied text is lost when the program that copied it exits. `cuecard
 copy` therefore leaves a small background process holding the text until you copy
@@ -121,8 +133,12 @@ something else or log out.
 ## How it works
 
 - The left pane lists prompts by copy count, most used first. Fuzzy search
-  matches both the optional title and the prompt text, and puts the most relevant
-  first. Untitled prompts use their first non-blank line as a label.
+  matches the optional title, the tags and the prompt text, and puts the most
+  relevant first. Untitled prompts use their first non-blank line as a label.
+- Once prompts have tags, a line under the search shows them, most common first.
+  Click one to list only its prompts, and again to list them all. A search then
+  looks only at those.
+- The tags of a prompt are below its text.
 - Select a prompt to see its full plain text in the right pane and edit it
   directly. A pencil in the list marks what isn't saved. **Cancel** drops those
   changes, and so does closing the window.
