@@ -21,7 +21,7 @@ use gpui::{
 };
 use gpui_base::input::{InputAccessibility, InputEvent, InputState, TextareaState};
 
-use self::draft::{Content, Draft, tag_content, tag_names};
+use self::draft::{Content, Draft, separates_tags, tag_content, tag_names};
 use crate::{
     cli::{Error, Library, Prompt},
     theme,
@@ -198,6 +198,8 @@ pub struct Launcher {
     copy_when_found: Option<Which>,
     /// The save, copy or deletion in progress. There is only ever one.
     working: Option<Task<()>>,
+    /// What that is saving.
+    saving: Option<(Card, Draft)>,
     /// The window was dismissed before that was done.
     dismiss_when_done: bool,
     /// Since when the window isn't in front. The library can change unseen then.
@@ -257,12 +259,8 @@ impl Launcher {
             cx.subscribe_in(&tags, window, |this, tags, event, window, cx| {
                 this.edited(Field::Tags, event, cx);
                 // The field also loses the keyboard to another app, but keeps the focus.
-                let left =
-                    matches!(event, InputEvent::Blur) && !tags.focus_handle(cx).is_focused(window);
-                if left {
-                    tags.update(cx, |field, cx| {
-                        let _ = field.set_tokens(tag_content(&field.value(), None), cx);
-                    });
+                if matches!(event, InputEvent::Blur) && !tags.focus_handle(cx).is_focused(window) {
+                    this.finish_tags(window, cx);
                 }
             }),
             cx.observe_window_appearance(window, |_, window, cx| {
@@ -304,6 +302,7 @@ impl Launcher {
             stay: false,
             copy_when_found: None,
             working: None,
+            saving: None,
             dismiss_when_done: false,
             behind: None,
             font: theme::font(cx),
@@ -440,17 +439,13 @@ impl Launcher {
             return;
         }
         if self.drafts.remove(&card).is_some() {
-            self.drafts.insert(Card::New, self.shown(cx));
+            let draft = Draft {
+                title: Some(self.title.read(cx).value().to_string()),
+                text: Some(self.text.read(cx).value().to_string()),
+                tags: Some(self.tags.read(cx).value().to_string()),
+            };
+            self.drafts.insert(Card::New, draft);
             self.selected = Some(Card::New);
-        }
-    }
-
-    /// Everything on the right as it is now.
-    fn shown(&self, cx: &App) -> Draft {
-        Draft {
-            title: Some(self.title.read(cx).value().to_string()),
-            text: Some(self.text.read(cx).value().to_string()),
-            tags: Some(self.tags.read(cx).value().to_string()),
         }
     }
 
@@ -474,10 +469,15 @@ impl Launcher {
     fn content(&self, card: Card) -> Content {
         let saved = self.prompt(card).map(Content::from).unwrap_or_default();
         let draft = self.drafts.get(&card).cloned().unwrap_or_default();
+        let mut tags = draft.tags.unwrap_or(saved.tags);
+        // Another tag shouldn't join the last one.
+        if !tags.is_empty() && !tags.ends_with(separates_tags) {
+            tags.push(' ');
+        }
         Content {
             title: draft.title.unwrap_or(saved.title),
             text: draft.text.unwrap_or(saved.text),
-            tags: draft.tags.unwrap_or(saved.tags),
+            tags,
         }
     }
 
@@ -540,7 +540,7 @@ impl Launcher {
             Some((Field::Tags, range)) => self.tags.update(cx, |tags, cx| {
                 tags.focus(window, cx);
                 // The caret can't go into a tag that is one piece.
-                let _ = tags.set_tokens(tag_content(&tags.value(), Some(range.end)), cx);
+                let _ = tags.set_tokens(tag_content(&tags.value(), Some(range.clone())), cx);
                 tags.set_selected_range(range, cx);
             }),
             None => {}
@@ -595,15 +595,17 @@ impl Launcher {
             Field::Text => draft.text = Some(self.text.read(cx).value().to_string()),
             Field::Tags => {
                 let tags = self.tags.update(cx, |field, cx| {
-                    let (tags, caret) = (field.value(), field.selected_range().end);
+                    let (tags, selection) = (field.value(), field.selected_range());
                     // Fails only while an input method is composing a word.
-                    let _ = field.set_tokens(tag_content(&tags, Some(caret)), cx);
+                    let _ = field.set_tokens(tag_content(&tags, Some(selection)), cx);
                     tags
                 });
                 draft.tags = Some(tags.to_string());
             }
         }
-        if let Some(draft) = draft.unsaved(self.prompt(card)) {
+        let saving = self.saving.clone().filter(|(saving, _)| *saving == card);
+        let saving = saving.map(|(_, sent)| sent).unwrap_or_default();
+        if let Some(draft) = draft.unsaved(self.prompt(card), &saving) {
             self.drafts.insert(card, draft);
         }
         self.failure = None;
@@ -653,22 +655,16 @@ impl Launcher {
     fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
         if self.editing().is_none() {
             // Perhaps you took a tag apart and put it back together.
-            self.show_saved_tags(window, cx);
+            self.finish_tags(window, cx);
         }
         self.save_then(|_, _, _, _| {}, window, cx);
     }
 
-    /// Shows the tags the way they are saved, each as one piece, unless you have changed
-    /// them.
-    fn show_saved_tags(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(card) = self.selected else {
-            return;
-        };
-        if self.drafts.get(&card).is_some_and(|it| it.tags.is_some()) {
-            return;
-        }
-        let tags = self.content(card).tags;
+    /// Writes the tags the way they are saved, each as one piece, ready for another.
+    fn finish_tags(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tags.update(cx, |field, cx| {
+            let names = tag_names(&field.value());
+            let tags: String = names.iter().map(|tag| format!("{tag} ")).collect();
             let composing = field.marked_text_range(window, cx).is_some();
             if !composing && field.content() != tag_content(&tags, None) {
                 field.replace_all(tags, window, cx);
@@ -682,11 +678,13 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(card) = self.editing().filter(|card| self.has_text(*card)) else {
+        let card = self.editing().filter(|card| self.has_text(*card));
+        let Some(card) = card.filter(|_| self.working.is_none()) else {
             return;
         };
         let sent = self.drafts[&card].clone();
         let Draft { title, text, tags } = sent.clone();
+        self.saving = Some((card, sent.clone()));
         self.work(
             move |library| match card {
                 Card::New => library.add(
@@ -703,7 +701,10 @@ impl Launcher {
                     this.saved(card, sent, prompt.clone(), window, cx);
                     then(this, prompt, window, cx);
                 }
-                Err(error) => this.fail("Couldn't save", &error, cx),
+                Err(error) => {
+                    this.settle(card, card);
+                    this.fail("Couldn't save", &error, cx);
+                }
             },
             window,
             cx,
@@ -724,18 +725,6 @@ impl Launcher {
                 || sent.text.is_none() && old.body != prompt.body
                 || sent.tags.is_none() && old.tags != prompt.tags
         });
-        let mut draft = self.drafts.remove(&card).unwrap_or_default();
-        if self.selected == Some(card) {
-            // Undoing what was being saved left no draft then, but it is a change now.
-            let shown = self.shown(cx);
-            draft.title = draft.title.or(sent.title.and(shown.title));
-            draft.text = draft.text.or(sent.text.and(shown.text));
-            draft.tags = draft.tags.or(sent.tags.and(shown.tags));
-        }
-        // Anything typed while saving is still unsaved.
-        if let Some(draft) = draft.unsaved(Some(&prompt)) {
-            self.drafts.insert(saved, draft);
-        }
         if self.selected == Some(card) {
             self.selected = Some(saved);
         }
@@ -748,13 +737,26 @@ impl Launcher {
                 self.prompts.insert(row, prompt);
             }
         }
+        self.settle(card, saved);
         self.update_filters(cx);
         self.scroll_to_selected();
         if changed_elsewhere {
             self.refresh(window, cx);
         }
-        self.show_saved_tags(window, cx);
+        if self.drafts.get(&saved).is_none_or(|it| it.tags.is_none()) {
+            self.finish_tags(window, cx);
+        }
         cx.notify();
+    }
+
+    /// Ends saving `card`, which is now `saved`. What you typed or undid meanwhile is
+    /// still unsaved.
+    fn settle(&mut self, card: Card, saved: Card) {
+        self.saving = None;
+        let draft = self.drafts.remove(&card).unwrap_or_default();
+        if let Some(draft) = draft.unsaved(self.prompt(saved), &Draft::default()) {
+            self.drafts.insert(saved, draft);
+        }
     }
 
     /// Changes are saved first, so what you copy is always in the library too.

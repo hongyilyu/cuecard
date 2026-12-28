@@ -1,5 +1,7 @@
 //! What the fields on the right hold, and how that differs from what is saved.
 
+use std::ops::Range;
+
 use gpui_base::input::{InlineToken, InputContent};
 
 use crate::cli::Prompt;
@@ -14,15 +16,20 @@ pub struct Draft {
 }
 
 impl Draft {
-    /// Drops what is already saved. `None` means nothing is left.
-    pub fn unsaved(self, saved: Option<&Prompt>) -> Option<Self> {
+    /// Drops what is already saved. `None` means nothing is left. What is just being
+    /// saved stays: going back to the old value will be a change once that is done.
+    pub fn unsaved(self, saved: Option<&Prompt>, saving: &Self) -> Option<Self> {
         let saved = saved.map(Content::from).unwrap_or_default();
         let draft = Self {
-            title: self.title.filter(|new| new.trim() != saved.title),
-            text: self.text.filter(|new| *new != saved.text),
+            title: self
+                .title
+                .filter(|new| saving.title.is_some() || new.trim() != saved.title),
+            text: self
+                .text
+                .filter(|new| saving.text.is_some() || *new != saved.text),
             tags: self
                 .tags
-                .filter(|new| tag_names(new) != tag_names(&saved.tags)),
+                .filter(|new| saving.tags.is_some() || tag_names(new) != tag_names(&saved.tags)),
         };
         (draft != Self::default()).then_some(draft)
     }
@@ -60,19 +67,21 @@ pub fn tag_names(tags: &str) -> Vec<String> {
     names
 }
 
-fn separates_tags(letter: char) -> bool {
+pub fn separates_tags(letter: char) -> bool {
     letter.is_whitespace() || letter == ','
 }
 
-/// Shows each tag as one piece, except the one the caret is in. That is still being
-/// typed.
-pub fn tag_content(tags: &str, caret: Option<usize>) -> InputContent {
+/// Shows each tag as one piece, except one that the selection starts or ends in. That
+/// is still being typed.
+pub fn tag_content(tags: &str, selection: Option<Range<usize>>) -> InputContent {
     let mut content = InputContent::new(tags.to_owned());
     let mut start = 0;
     for word in tags.split_inclusive(separates_tags) {
         let tag = word.trim_end_matches(separates_tags);
         let end = start + tag.len();
-        let typing = caret.is_some_and(|caret| start < caret && caret <= end);
+        let typing = selection.as_ref().is_some_and(|it| {
+            (start < it.start && it.start < end) || (start < it.end && it.end <= end)
+        });
         if let Some(name) = tag_names(tag).pop().filter(|_| !typing) {
             let token = InlineToken::new(name.clone(), tag.to_owned()).with_label(name);
             // Text the field can't show as one piece stays as it is.

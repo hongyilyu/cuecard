@@ -90,9 +90,40 @@ fn turn_into_one_piece_when_you_leave_them(cx: &mut TestAppContext) {
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     assert_eq!(pieces(&launcher, cx), [""; 0], "that was only another app");
-    press("e tab", cx);
+    press("e left left tab", cx);
 
     assert_eq!(pieces(&launcher, cx), ["code"]);
+}
+
+#[gpui::test]
+fn stay_one_piece_next_to_what_is_selected(cx: &mut TestAppContext) {
+    let (launcher, cx) = open(FakeLibrary::tagged(["git code", "", ""]), cx);
+
+    // This selects the space at the end again.
+    press("primary-t shift-left backspace primary-z", cx);
+
+    assert_eq!(tags(&launcher, cx), "git code ");
+    assert_eq!(pieces(&launcher, cx), ["git", "code"]);
+}
+
+#[gpui::test]
+fn do_not_join_when_you_come_back_for_another(cx: &mut TestAppContext) {
+    for away in ["tab", "primary-f down up", "primary-n escape down up"] {
+        let library = FakeLibrary::with(PROMPTS);
+        let (launcher, cx) = open(library.clone(), cx);
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+
+        press("primary-t", cx);
+        cx.simulate_input("code");
+        press(away, cx);
+        press("primary-t", cx);
+        cx.simulate_input("git");
+        press("enter", cx);
+
+        assert_eq!(tags(&launcher, cx), "code git ", "{away}");
+        assert_eq!(library.prompts.lock().unwrap()[0].tags, ["code", "git"]);
+    }
 }
 
 #[gpui::test]
@@ -284,6 +315,14 @@ fn come_into_view_with_the_prompt_you_are_on(cx: &mut TestAppContext) {
     assert!(tags < gpui::px(0.), "the tag is out of view");
     press("ctrl-tab", cx);
     assert!(offsets(cx).0 < gpui::px(0.), "the prompt is out of view");
+
+    press("ctrl-shift-tab", cx);
+    launcher.read_with(cx, |launcher, _| {
+        launcher.filter_row.set_offset(Default::default());
+    });
+    cx.simulate_input("hello");
+    cx.run_until_parked();
+    assert!(offsets(cx).1 < gpui::px(0.), "the tag is out of view");
 }
 
 #[gpui::test]

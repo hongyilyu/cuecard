@@ -41,7 +41,11 @@ impl Query {
             let word = word.replace(r"\ ", " ");
             let term = Term {
                 text: Atom::parse(&word, CaseMatching::Smart, Normalization::Smart),
-                tag: Atom::parse(&word, CaseMatching::Ignore, Normalization::Smart),
+                tag: Atom::parse(
+                    &word.to_lowercase(),
+                    CaseMatching::Ignore,
+                    Normalization::Smart,
+                ),
             };
             // An operator with no word yet is a term still being typed.
             if !term.text.needle_text().is_empty() {
@@ -295,6 +299,9 @@ mod tests {
         assert!(!finds("!AWS"));
         assert!(!finds("CODE"), "it does for the title");
         assert!(finds("!CODE"));
+        // Lowercase, this is an i and a separate dot.
+        let tag = "İstanbul".to_lowercase();
+        assert!(tagged_relevance("İstanbul", None, &[&tag], "text").is_some());
     }
 
     #[test]

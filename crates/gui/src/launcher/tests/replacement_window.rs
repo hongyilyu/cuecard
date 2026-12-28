@@ -76,7 +76,29 @@ fn picks_up_in_the_middle_of_a_tag(cx: &mut TestAppContext) {
 
     cx.simulate_input("e");
 
-    assert_eq!(tags(&launcher, cx), "git codereview");
+    assert_eq!(tags(&launcher, cx), "git codereview ");
+}
+
+#[gpui::test]
+fn picks_up_a_selection_that_starts_inside_a_tag(cx: &mut TestAppContext) {
+    let card = Card::Saved(1);
+    let draft = Draft {
+        tags: Some("preview".into()),
+        ..Default::default()
+    };
+    let session = Session {
+        place: Some(Place {
+            card,
+            caret: Some((Field::Tags, 1..8)),
+        }),
+        drafts: HashMap::from([(card, draft)]),
+        ..Default::default()
+    };
+    let (launcher, cx) = open_with(session, FakeLibrary::with(PROMPTS), cx);
+
+    cx.simulate_input("ublish");
+
+    assert_eq!(tags(&launcher, cx), "publish");
 }
 
 #[gpui::test]

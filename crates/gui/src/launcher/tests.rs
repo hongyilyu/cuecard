@@ -589,6 +589,25 @@ mod save {
     }
 
     #[gpui::test]
+    fn keeps_what_is_undone_before_you_move_on(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (launcher, cx) = open(library.clone(), cx);
+
+        press("primary-t", cx);
+        cx.simulate_input("x");
+        cx.update(|window, cx| window.dispatch_action(Box::new(Save), cx));
+        press_without_waiting("backspace", cx);
+        press_without_waiting("tab", cx);
+        press_without_waiting("down", cx);
+        cx.run_until_parked();
+        assert_eq!(library.prompts.lock().unwrap()[0].tags, ["x"]);
+        press("up", cx);
+
+        assert_eq!(tags(&launcher, cx), "");
+        assert!(has_drafts(&launcher, cx));
+    }
+
+    #[gpui::test]
     fn forgets_another_change_undone_meanwhile(cx: &mut TestAppContext) {
         let library = FakeLibrary::with(PROMPTS);
         let (launcher, cx) = open(library.clone(), cx);
