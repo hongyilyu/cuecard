@@ -67,7 +67,10 @@ fn run(command: &mut Command, stdin: &[u8]) -> Output {
 
 #[test]
 fn add_prints_the_saved_prompt() {
-    let prompt = Cuecard::new().json(&["add", "--title", "Review"], "Find bugs.\nBe brief.\n");
+    let prompt = Cuecard::new().json(
+        &["add", "--title", "Review", "--tags", "Git, bugs"],
+        "Find bugs.\nBe brief.\n",
+    );
     assert_eq!(
         prompt,
         json!({
@@ -75,6 +78,7 @@ fn add_prints_the_saved_prompt() {
             "title": "Review",
             "label": "Review",
             "body": "Find bugs.\nBe brief.\n",
+            "tags": ["git", "bugs"],
             "copy_count": 0,
         })
     );
@@ -96,6 +100,18 @@ fn list_filters_by_query() {
     assert_eq!(
         cuecard.json(&["list", "--query", "rvw diff"], ""),
         json!([review])
+    );
+}
+
+#[test]
+fn list_filters_by_tag() {
+    let cuecard = Cuecard::new();
+    cuecard.json(&["add", "--tags", "github"], "review this git diff");
+    cuecard.json(&["add"], "review this diff");
+    let tagged = cuecard.json(&["edit", "2", "--tags", "git"], "");
+    assert_eq!(
+        cuecard.json(&["list", "--tags", "git", "--query", "review"], ""),
+        json!([tagged])
     );
 }
 

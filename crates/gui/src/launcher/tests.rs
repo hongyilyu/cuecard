@@ -1,6 +1,10 @@
+mod tags;
+
 use std::sync::Mutex;
 
-use gpui::{Keystroke, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext};
+use gpui::{
+    EntityInputHandler, Keystroke, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext,
+};
 
 use super::*;
 
@@ -17,9 +21,18 @@ impl FakeLibrary {
     fn with(prompts: &[(Option<&str>, &str)]) -> Arc<Self> {
         let library = Self::default();
         for (title, body) in prompts {
-            library.add(title.unwrap_or_default(), body).unwrap();
+            library.add(title.unwrap_or_default(), "", body).unwrap();
         }
         Arc::new(library)
+    }
+
+    /// `PROMPTS`, with these tags on them.
+    fn tagged(tags: [&str; 3]) -> Arc<Self> {
+        let library = Self::with(PROMPTS);
+        for (id, tags) in iter::zip(1.., tags) {
+            library.edit(id, None, Some(tags), None).unwrap();
+        }
+        library
     }
 
     fn check(&self) -> Result<(), Error> {
@@ -47,7 +60,7 @@ impl FakeLibrary {
     }
 }
 
-fn prompt(id: i64, title: &str, body: &str) -> Prompt {
+fn prompt(id: i64, title: &str, tags: &str, body: &str) -> Prompt {
     let title = Some(title.trim().to_owned()).filter(|title| !title.is_empty());
     Prompt {
         id,
@@ -56,6 +69,7 @@ fn prompt(id: i64, title: &str, body: &str) -> Prompt {
             .unwrap_or_else(|| body.lines().next().unwrap().into()),
         title,
         body: body.into(),
+        tags: tag_names(tags),
         copy_count: 0,
     }
 }
@@ -68,21 +82,28 @@ impl Library for FakeLibrary {
         Ok(prompts)
     }
 
-    fn add(&self, title: &str, body: &str) -> Result<Prompt, Error> {
+    fn add(&self, title: &str, tags: &str, body: &str) -> Result<Prompt, Error> {
         self.check()?;
         let mut prompts = self.prompts.lock().unwrap();
-        let added = prompt(prompts.len() as i64 + 1, title, body);
+        let added = prompt(prompts.len() as i64 + 1, title, tags, body);
         prompts.push(added.clone());
         Ok(added)
     }
 
-    fn edit(&self, id: i64, title: Option<&str>, body: Option<&str>) -> Result<Prompt, Error> {
+    fn edit(
+        &self,
+        id: i64,
+        title: Option<&str>,
+        tags: Option<&str>,
+        body: Option<&str>,
+    ) -> Result<Prompt, Error> {
         self.change(id, |saved| {
-            let old_title = saved.title.clone().unwrap_or_default();
+            let old = Content::from(&*saved);
             *saved = prompt(
                 id,
-                title.unwrap_or(&old_title),
-                body.unwrap_or(&saved.body.clone()),
+                title.unwrap_or(&old.title),
+                tags.unwrap_or(&old.tags),
+                body.unwrap_or(&old.text),
             );
         })
     }
@@ -138,6 +159,13 @@ fn page(launcher: &Entity<Launcher>, cx: &mut VisualTestContext) -> (String, Str
             launcher.title.read(cx).value().to_string(),
             launcher.text.read(cx).value().to_string(),
         )
+    })
+}
+
+/// What the tags field on the right side shows.
+fn tags(launcher: &Entity<Launcher>, cx: &mut VisualTestContext) -> String {
+    launcher.read_with(cx, |launcher, cx| {
+        launcher.tags.read(cx).value().to_string()
     })
 }
 
@@ -485,19 +513,26 @@ mod replacement_window {
     }
 
     #[gpui::test]
-    fn picks_up_in_the_title_too(cx: &mut TestAppContext) {
-        let session = Session {
-            place: Some(Place {
-                card: Card::Saved(2),
-                caret: Some((Field::Title, 6..6)),
-            }),
-            ..Default::default()
-        };
-        let (launcher, cx) = open_with(session, FakeLibrary::with(PROMPTS), cx);
+    fn picks_up_in_the_title_and_the_tags_too(cx: &mut TestAppContext) {
+        for (field, end, expected) in [
+            (Field::Title, 6, ("Commits", "git ")),
+            (Field::Tags, 3, ("Commit", "gits ")),
+        ] {
+            let session = Session {
+                place: Some(Place {
+                    card: Card::Saved(2),
+                    caret: Some((field, end..end)),
+                }),
+                ..Default::default()
+            };
+            let library = FakeLibrary::tagged(["", "git", ""]);
+            let (launcher, cx) = open_with(session, library, cx);
 
-        cx.simulate_input("s");
+            cx.simulate_input("s");
 
-        assert_eq!(page(&launcher, cx).0, "Commits");
+            let shown = (page(&launcher, cx).0, tags(&launcher, cx));
+            assert_eq!((&*shown.0, &*shown.1), expected);
+        }
     }
 }
 
@@ -534,6 +569,7 @@ mod coming_back {
     #[gpui::test]
     fn keeps_changes_to_a_prompt_deleted_elsewhere(cx: &mut TestAppContext) {
         let library = FakeLibrary::with(PROMPTS);
+        library.edit(1, None, Some("git"), None).unwrap();
         let (launcher, cx) = open(library.clone(), cx);
         press("tab tab x", cx);
 
@@ -546,6 +582,7 @@ mod coming_back {
             page(&launcher, cx),
             ("Review".into(), "xyFind bugs.".into())
         );
+        assert_eq!(tags(&launcher, cx), "git ");
         launcher.read_with(cx, |launcher, _| {
             assert_eq!(launcher.selected, Some(Card::New));
         });
@@ -560,6 +597,17 @@ mod coming_back {
         cx.simulate_input("again");
 
         assert_eq!(page(&launcher, cx).0, "Review again");
+    }
+
+    #[gpui::test]
+    fn keeps_the_end_of_a_tag_you_are_changing(cx: &mut TestAppContext) {
+        let (launcher, cx) = open(FakeLibrary::tagged(["git", "", ""]), cx);
+        press("primary-t backspace", cx);
+
+        meanwhile(cx, || {});
+        cx.simulate_input("hub");
+
+        assert_eq!(tags(&launcher, cx), "github");
     }
 
     #[gpui::test]
@@ -582,10 +630,12 @@ mod coming_back {
         press("down", cx);
 
         meanwhile(cx, || {
-            library.edit(2, None, Some("New text.")).unwrap();
+            let (tags, text) = (Some("git"), Some("New text."));
+            library.edit(2, None, tags, text).unwrap();
         });
 
         assert_eq!(page(&launcher, cx), ("Commit".into(), "New text.".into()));
+        assert_eq!(tags(&launcher, cx), "git ");
     }
 
     #[gpui::test]
@@ -595,7 +645,7 @@ mod coming_back {
         press("tab !", cx);
 
         meanwhile(cx, || {
-            library.edit(1, None, Some("New text.")).unwrap();
+            library.edit(1, None, None, Some("New text.")).unwrap();
         });
         press("primary-s", cx);
 
@@ -611,7 +661,7 @@ mod coming_back {
         press("tab tab x", cx);
 
         meanwhile(cx, || {
-            library.edit(1, None, Some("New text.")).unwrap();
+            library.edit(1, None, None, Some("New text.")).unwrap();
         });
         press("y", cx);
 
@@ -677,6 +727,53 @@ mod save {
         assert_eq!(library.bodies()[3], "Say hello");
         assert_eq!(page(&launcher, cx).1, "Say hello!");
         assert!(has_drafts(&launcher, cx));
+    }
+
+    #[gpui::test]
+    fn leaves_a_word_the_input_method_is_composing(cx: &mut TestAppContext) {
+        let (launcher, cx) = open(FakeLibrary::with(PROMPTS), cx);
+
+        press("primary-n", cx);
+        cx.simulate_input("Say ");
+        launcher.update_in(cx, |launcher, window, cx| {
+            launcher.text.update(cx, |text, cx| {
+                text.replace_and_mark_text_in_range(None, "ni", None, window, cx);
+            });
+        });
+        press("primary-s", cx);
+        cx.simulate_input("你好");
+
+        assert_eq!(page(&launcher, cx).1, "Say 你好");
+    }
+
+    #[gpui::test]
+    fn keeps_what_is_undone_meanwhile(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (launcher, cx) = open(library.clone(), cx);
+
+        press("tab !", cx);
+        cx.update(|window, cx| window.dispatch_action(Box::new(Save), cx));
+        press_without_waiting("backspace", cx);
+        cx.run_until_parked();
+
+        assert_eq!(page(&launcher, cx).0, "Review");
+        assert!(has_drafts(&launcher, cx));
+        press("primary-s", cx);
+        assert_eq!(labels(&launcher, cx)[0], "Review");
+    }
+
+    #[gpui::test]
+    fn shows_text_changed_elsewhere_and_leaves_it_alone(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (launcher, cx) = open(library.clone(), cx);
+
+        press("primary-t", cx);
+        cx.simulate_input("git");
+        library.edit(1, None, None, Some("New text.")).unwrap();
+        press("enter", cx);
+
+        assert_eq!(page(&launcher, cx).1, "New text.");
+        assert!(!has_drafts(&launcher, cx));
     }
 
     #[gpui::test]

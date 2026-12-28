@@ -1,4 +1,6 @@
-//! fzf's extended search syntax, matched against a prompt's title and text.
+//! fzf's extended search syntax, matched against a prompt's title, tags and text.
+
+use std::iter;
 
 use nucleo_matcher::{
     Matcher, Utf32Str,
@@ -14,8 +16,8 @@ pub struct Query {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Relevance {
     score: u32,
-    /// Puts a match in the title above an equally good one in the text.
-    title_score: u32,
+    /// Puts a match in the title or a tag above an equally good one in the text.
+    name_score: u32,
 }
 
 impl Query {
@@ -50,38 +52,47 @@ impl Query {
         &self,
         matcher: &mut Matcher,
         title: Option<&str>,
+        tags: &[String],
         body: &str,
     ) -> Option<Relevance> {
-        let title = title.unwrap_or_default().chars().collect::<Vec<_>>();
+        let names = iter::once(title.unwrap_or_default())
+            .chain(tags.iter().map(String::as_str))
+            .map(|name| name.chars().collect())
+            .collect::<Vec<Vec<_>>>();
         let body = body.chars().collect::<Vec<_>>();
         let mut relevance = Relevance::default();
         for group in &self.groups {
             let best = group
                 .iter()
-                .filter_map(|term| term_relevance(term, &title, &body, matcher))
+                .filter_map(|term| term_relevance(term, &names, &body, matcher))
                 .max()?;
             relevance.score += best.score;
-            relevance.title_score += best.title_score;
+            relevance.name_score += best.name_score;
         }
         Some(relevance)
     }
 }
 
+/// `names` are the title and the tags.
 fn term_relevance(
     term: &Atom,
-    title: &[char],
+    names: &[Vec<char>],
     body: &[char],
     matcher: &mut Matcher,
 ) -> Option<Relevance> {
-    let title_score = score(term, title, matcher);
+    let name_scores = names
+        .iter()
+        .map(|name| score(term, name, matcher))
+        .collect::<Vec<_>>();
     let body_score = score(term, body, matcher);
-    // An exclusion has to hold for both fields.
-    if term.negative && (title_score.is_none() || body_score.is_none()) {
+    // An exclusion has to hold for all of them.
+    if term.negative && (name_scores.contains(&None) || body_score.is_none()) {
         return None;
     }
+    let name_score = name_scores.into_iter().flatten().max();
     Some(Relevance {
-        score: title_score.max(body_score)?.into(),
-        title_score: title_score.unwrap_or_default().into(),
+        score: name_score.max(body_score)?.into(),
+        name_score: name_score.unwrap_or_default().into(),
     })
 }
 
@@ -126,7 +137,17 @@ mod tests {
     const BODY: &str = "List each bug in this diff.\nKeep it short.";
 
     fn relevance(query: &str, title: Option<&str>, body: &str) -> Option<Relevance> {
-        Query::parse(query).relevance(&mut Matcher::default(), title, body)
+        tagged_relevance(query, title, &[], body)
+    }
+
+    fn tagged_relevance(
+        query: &str,
+        title: Option<&str>,
+        tags: &[&str],
+        body: &str,
+    ) -> Option<Relevance> {
+        let tags = tags.iter().map(|tag| tag.to_string()).collect::<Vec<_>>();
+        Query::parse(query).relevance(&mut Matcher::default(), title, &tags, body)
     }
 
     fn finds(query: &str) -> bool {
@@ -245,6 +266,22 @@ mod tests {
         let title = relevance("commit", Some("Commit message"), "text");
         let body = relevance("commit", Some("Notes"), "Commit message");
         assert!(title > body);
+    }
+
+    #[test]
+    fn a_tag_match_beats_an_equal_text_match() {
+        let tag = tagged_relevance("commit", None, &["commit"], "text");
+        let body = tagged_relevance("commit", None, &["notes"], "commit");
+        assert!(tag > body);
+    }
+
+    #[test]
+    fn words_match_tags_one_at_a_time() {
+        let finds = |query| tagged_relevance(query, TITLE, &["infra", "kafka"], BODY).is_some();
+        assert!(finds("kfk"));
+        assert!(finds("^kafka$"));
+        assert!(!finds("infrakafka"));
+        assert!(!finds("!kafka"));
     }
 
     #[test]

@@ -1,0 +1,189 @@
+use super::*;
+
+/// The tags above the list, with the chosen one in brackets.
+fn filters(launcher: &Entity<Launcher>, cx: &mut VisualTestContext) -> String {
+    launcher.read_with(cx, |launcher, _| {
+        let filters = launcher.filters().into_iter();
+        let shown = filters.map(|tag| match launcher.filter.as_ref() == Some(&tag) {
+            true => format!("[{tag}]"),
+            false => tag,
+        });
+        assert_eq!(launcher.has_tags, shown.len() > 0);
+        shown.collect::<Vec<_>>().join(" ")
+    })
+}
+
+fn rows(launcher: &Entity<Launcher>, cx: &mut VisualTestContext) -> Vec<String> {
+    launcher.read_with(cx, |launcher, _| {
+        let prompts = launcher.listed();
+        prompts.map(|prompt| prompt.label.clone()).collect()
+    })
+}
+
+/// What the tags field shows as one piece each.
+fn pieces(launcher: &Entity<Launcher>, cx: &mut VisualTestContext) -> Vec<String> {
+    launcher.read_with(cx, |launcher, cx| {
+        let tokens = launcher.tags.read(cx).tokens().iter();
+        tokens.map(|it| it.token().label().to_string()).collect()
+    })
+}
+
+#[gpui::test]
+fn are_added_to_the_ones_there_and_saved_with_enter(cx: &mut TestAppContext) {
+    let library = FakeLibrary::tagged(["git review", "", ""]);
+    let (launcher, cx) = open(library.clone(), cx);
+
+    press("primary-t", cx);
+    cx.simulate_input("Bugs, git");
+    assert!(has_drafts(&launcher, cx));
+    press("enter", cx);
+
+    let saved = library.prompts.lock().unwrap()[0].clone();
+    assert_eq!(saved.tags, ["git", "review", "bugs"]);
+    assert!(!has_drafts(&launcher, cx));
+    assert_eq!(tags(&launcher, cx), "git review bugs ");
+}
+
+#[gpui::test]
+fn turn_into_one_piece_once_finished(cx: &mut TestAppContext) {
+    let (launcher, cx) = open(FakeLibrary::tagged(["git", "", ""]), cx);
+    assert_eq!(pieces(&launcher, cx), ["git"]);
+
+    press("primary-t", cx);
+    cx.simulate_input("Code");
+    assert_eq!(pieces(&launcher, cx), ["git"]);
+    cx.simulate_input(",");
+    assert_eq!(pieces(&launcher, cx), ["git", "code"]);
+    press("down backspace backspace", cx);
+
+    assert_eq!(pieces(&launcher, cx), ["git"]);
+    assert_eq!(tags(&launcher, cx), "git Cod");
+}
+
+#[gpui::test]
+fn can_be_added_right_after_writing_a_new_prompt(cx: &mut TestAppContext) {
+    let library = FakeLibrary::with(PROMPTS);
+    let (launcher, cx) = open(library.clone(), cx);
+    assert_eq!(filters(&launcher, cx), "");
+
+    press("primary-n", cx);
+    cx.simulate_input("Say hello.");
+    press("primary-t", cx);
+    cx.simulate_input("greeting");
+    press("enter", cx);
+
+    let saved = library.prompts.lock().unwrap()[3].clone();
+    assert_eq!(saved.body, "Say hello.");
+    assert_eq!(saved.tags, ["greeting"]);
+    assert_eq!(filters(&launcher, cx), "greeting");
+}
+
+#[gpui::test]
+fn written_differently_are_not_a_change(cx: &mut TestAppContext) {
+    let (launcher, cx) = open(FakeLibrary::tagged(["git review", "", ""]), cx);
+
+    press("primary-t primary-a", cx);
+    cx.simulate_input("Git, #review");
+    assert!(!has_drafts(&launcher, cx));
+    cx.simulate_input("er");
+    assert!(has_drafts(&launcher, cx));
+}
+
+#[gpui::test]
+fn are_dropped_with_your_other_changes(cx: &mut TestAppContext) {
+    let (launcher, cx) = open(FakeLibrary::tagged(["git", "", ""]), cx);
+
+    press("primary-t x escape", cx);
+
+    assert!(is_open(cx));
+    assert_eq!(tags(&launcher, cx), "git ");
+}
+
+#[gpui::test]
+fn can_be_restored_after_saving(cx: &mut TestAppContext) {
+    let (launcher, cx) = open(FakeLibrary::tagged(["git", "", ""]), cx);
+
+    press("primary-t x enter", cx);
+    assert_eq!(tags(&launcher, cx), "git x ");
+    press("primary-z primary-z", cx);
+
+    assert_eq!(tags(&launcher, cx), "git ");
+}
+
+#[gpui::test]
+fn filter_the_list_until_clicked_again(cx: &mut TestAppContext) {
+    let library = FakeLibrary::tagged(["code", "git", "git"]);
+    let (launcher, cx) = open(library.clone(), cx);
+    let first_tag = gpui::point(gpui::px(20.), gpui::px(46. + 11.));
+
+    cx.simulate_click(first_tag, Default::default());
+    assert_eq!(filters(&launcher, cx), "[git] code");
+    assert_eq!(rows(&launcher, cx), ["Commit", "Explain this error."]);
+    assert_eq!(numbers(&launcher, cx), [Some(1), Some(2)]);
+    cx.simulate_click(first_tag, Default::default());
+    assert_eq!(filters(&launcher, cx), "git code");
+    assert_eq!(rows(&launcher, cx).len(), 3);
+
+    cx.simulate_click(first_tag, Default::default());
+    press("down enter", cx);
+    assert_eq!(library.copied(), [(3, "Explain this error.".into())]);
+}
+
+#[gpui::test]
+fn narrow_a_search_and_stay_while_you_type(cx: &mut TestAppContext) {
+    let library = FakeLibrary::tagged(["git", "git", ""]);
+    let (launcher, cx) = open(library.clone(), cx);
+
+    press("ctrl-tab", cx);
+    cx.simulate_input("this");
+    cx.run_until_parked();
+    assert_eq!(filters(&launcher, cx), "[git]");
+    assert_eq!(rows(&launcher, cx), [""; 0]);
+    press("primary-a", cx);
+    cx.simulate_input("message");
+    cx.run_until_parked();
+
+    assert_eq!(rows(&launcher, cx), ["Commit"]);
+    press("enter", cx);
+    assert_eq!(library.copied(), [(2, "Write a commit message.".into())]);
+}
+
+#[gpui::test]
+fn can_be_gone_through_with_the_keyboard(cx: &mut TestAppContext) {
+    let (launcher, cx) = open(FakeLibrary::tagged(["git", "git code", ""]), cx);
+
+    for expected in ["[git] code", "git [code]", "git code", "[git] code"] {
+        press("ctrl-tab", cx);
+        assert_eq!(filters(&launcher, cx), expected);
+    }
+    for expected in ["git code", "git [code]"] {
+        press("ctrl-shift-tab", cx);
+        assert_eq!(filters(&launcher, cx), expected);
+    }
+    assert_eq!(page(&launcher, cx).0, "Commit");
+}
+
+#[gpui::test]
+fn leave_the_prompt_you_are_on_in_the_list(cx: &mut TestAppContext) {
+    let (launcher, cx) = open(FakeLibrary::tagged(["git", "git", ""]), cx);
+
+    press("ctrl-tab primary-t primary-a backspace enter", cx);
+    assert_eq!(rows(&launcher, cx), ["Review", "Commit"]);
+    press("tab down", cx);
+
+    assert_eq!(rows(&launcher, cx), ["Commit"]);
+}
+
+#[gpui::test]
+fn are_no_longer_offered_once_unused(cx: &mut TestAppContext) {
+    let library = FakeLibrary::tagged(["git", "code", ""]);
+    let (launcher, cx) = open(library.clone(), cx);
+
+    press("primary-t primary-a backspace enter", cx);
+    assert_eq!(filters(&launcher, cx), "code");
+    press("ctrl-tab primary-shift-backspace enter", cx);
+
+    assert_eq!(filters(&launcher, cx), "");
+    assert_eq!(rows(&launcher, cx), ["Review", "Explain this error."]);
+    assert_eq!(library.bodies().len(), 2);
+}

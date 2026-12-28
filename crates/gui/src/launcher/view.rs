@@ -1,15 +1,16 @@
 //! How the window looks.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, Focusable, FontWeight, IntoElement, MouseButton,
-    Render, Role, SharedString, Stateful, Window, div, prelude::*, px, svg, uniform_list,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, Focusable, FontWeight, Hsla,
+    IntoElement, MouseButton, Render, Role, SharedString, Stateful, Toggled, Window, div,
+    prelude::*, px, svg, uniform_list,
 };
 use gpui_base::input::{Input, InputBaseState, InputEditorStyle, InputModeKind, Textarea};
 
 use super::{Cancel, Card, ConfirmDelete, Copy, Delete, Launcher, NewPrompt};
 use crate::{
     frame,
-    theme::{PENCIL, PLUS, Palette, SEARCH, TRASH},
+    theme::{PENCIL, PLUS, Palette, SEARCH, TAG, TRASH},
 };
 
 /// Enough of a prompt to fill its line in the list.
@@ -21,6 +22,7 @@ impl Render for Launcher {
         style_field(&self.search, palette, cx);
         style_field(&self.title, palette, cx);
         style_field(&self.text, palette, cx);
+        style_field(&self.tags, palette, cx);
 
         let content = div()
             .id("launcher")
@@ -39,9 +41,12 @@ impl Render for Launcher {
             .on_action(cx.listener(Self::confirm_delete))
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::select_next))
+            .on_action(cx.listener(Self::previous_tag))
+            .on_action(cx.listener(Self::next_tag))
             .on_action(cx.listener(Self::edit_search))
             .on_action(cx.listener(Self::edit_title))
             .on_action(cx.listener(Self::edit_text))
+            .on_action(cx.listener(Self::edit_tags))
             .size_full()
             .flex()
             .font_family(self.font.clone())
@@ -58,10 +63,11 @@ impl Launcher {
         let cards = self.cards();
         let list = if cards.is_empty() && self.searching.is_none() && self.failure.is_none() {
             let query = self.search.read(cx).value();
-            let nothing = if query.trim().is_empty() {
-                "No prompts yet".to_owned()
-            } else {
-                format!("No prompts match “{query}”")
+            let nothing = match (&self.filter, query.trim().is_empty()) {
+                (None, true) => "No prompts yet".to_owned(),
+                (None, false) => format!("No prompts match “{query}”"),
+                (Some(tag), true) => format!("No prompts tagged “{tag}”"),
+                (Some(tag), false) => format!("No prompts tagged “{tag}” match “{query}”"),
             };
             div()
                 .px(px(9.))
@@ -112,6 +118,9 @@ impl Launcher {
                             .child(Input::new(&self.search)),
                     ),
             )
+            .when(self.has_tags, |pane| {
+                pane.child(self.render_filters(palette, cx))
+            })
             .child(
                 div()
                     .id("prompt-list")
@@ -122,6 +131,42 @@ impl Launcher {
                     .px(px(8.))
                     .child(list),
             )
+    }
+
+    /// The tags in one line that scrolls sideways.
+    fn render_filters(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("filters")
+            .role(Role::Group)
+            .aria_label("Filter by tag")
+            .h(px(30.))
+            .flex_none()
+            .flex()
+            .items_start()
+            .gap(px(4.))
+            .px(px(8.))
+            .overflow_x_scroll()
+            .track_scroll(&self.filters)
+            .children(self.filters().into_iter().map(|name| {
+                let name = SharedString::from(name);
+                let on = self.filter.as_deref() == Some(&*name);
+                pressable(ElementId::Name(name.clone()), name.clone())
+                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                    .flex_none()
+                    .rounded(px(6.))
+                    .when(on, |tag| tag.bg(palette.selected))
+                    .when(!on, |tag| {
+                        tag.text_color(palette.secondary)
+                            .hover(|tag| tag.bg(palette.hover))
+                    })
+                    .child(tag_label(name.clone(), palette))
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        if event.click_count() == 1 {
+                            let filter = (!on).then(|| name.to_string());
+                            this.set_filter(filter, window, cx);
+                        }
+                    }))
+            }))
     }
 
     fn render_card(&self, card: Card, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -140,7 +185,7 @@ impl Launcher {
             None => (
                 "new".to_owned(),
                 "New prompt".to_owned(),
-                snippet(&self.content(card).1, None),
+                snippet(&self.content(card).text, None),
             ),
         };
         let hint = [
@@ -181,7 +226,7 @@ impl Launcher {
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(label),
                             )
-                            .when(edited, |row| row.child(pencil(palette)))
+                            .when(edited, |row| row.child(mark(PENCIL, palette.amber)))
                             .children(copy_keys.map(|keys| {
                                 div()
                                     .text_size(px(11.5))
@@ -268,6 +313,19 @@ impl Launcher {
                             .text_size(px(14.))
                             .line_height(px(22.))
                             .child(Textarea::new(&self.text)),
+                    )
+                    .child(
+                        div()
+                            .key_context("Tags")
+                            .flex_none()
+                            .px(px(26.))
+                            .pt(px(6.))
+                            .pb(px(8.))
+                            .line_height(px(20.))
+                            .text_color(palette.secondary)
+                            .child(Input::new(&self.tags).token(move |tag, _, _| {
+                                tag_label(tag.token().label().clone(), palette).bg(palette.selected)
+                            })),
                     ),
                 None => page.child(
                     div()
@@ -403,13 +461,22 @@ fn icon(path: &'static str, palette: Palette) -> impl IntoElement {
         .text_color(palette.secondary)
 }
 
-/// Marks what you changed and haven't saved.
-fn pencil(palette: Palette) -> impl IntoElement {
-    svg()
-        .path(PENCIL)
-        .size(px(12.))
+fn mark(path: &'static str, color: Hsla) -> impl IntoElement {
+    svg().path(path).size(px(12.)).flex_none().text_color(color)
+}
+
+fn tag_label(name: SharedString, palette: Palette) -> gpui::Div {
+    div()
         .flex_none()
-        .text_color(palette.amber)
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .h(px(20.))
+        .px(px(6.))
+        .rounded(px(6.))
+        .text_size(px(12.))
+        .child(mark(TAG, palette.secondary))
+        .child(name)
 }
 
 fn status(text: SharedString) -> gpui::Div {
@@ -468,7 +535,7 @@ fn button(
 }
 
 /// A button that leaves the keyboard focus where it is.
-fn pressable(id: &'static str, label: &'static str) -> Stateful<gpui::Div> {
+fn pressable(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<gpui::Div> {
     div()
         .id(id)
         .role(Role::Button)
@@ -480,7 +547,7 @@ fn pressable(id: &'static str, label: &'static str) -> Stateful<gpui::Div> {
         })
 }
 
-fn keys(key: &str) -> String {
+pub fn keys(key: &str) -> String {
     if cfg!(target_os = "macos") {
         format!("⌘{key}")
     } else {

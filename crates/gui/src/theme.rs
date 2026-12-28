@@ -89,6 +89,7 @@ pub const SEARCH: &str = "search.svg";
 pub const PLUS: &str = "plus.svg";
 pub const TRASH: &str = "trash.svg";
 pub const PENCIL: &str = "pencil.svg";
+pub const TAG: &str = "tag.svg";
 
 impl AssetSource for Icons {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
@@ -97,6 +98,7 @@ impl AssetSource for Icons {
             PLUS => Some(include_bytes!("../icons/plus.svg")),
             TRASH => Some(include_bytes!("../icons/trash.svg")),
             PENCIL => Some(include_bytes!("../icons/pencil.svg")),
+            TAG => Some(include_bytes!("../icons/tag.svg")),
             _ => None,
         };
         Ok(icon.map(Cow::Borrowed))
@@ -108,6 +110,7 @@ impl AssetSource for Icons {
             PLUS.into(),
             TRASH.into(),
             PENCIL.into(),
+            TAG.into(),
         ])
     }
 }

@@ -11,10 +11,12 @@ prompt in a few keystrokes, adapt it for the task at hand, and copy it.
 - Each prompt has a required plain-text body that supports multiple lines
   and an optional title. When the title is empty, the first non-blank
   line of the prompt serves as its label.
+- A prompt can have tags. Each is one lowercase word.
 
 ### Search and ranking
 
-- Fuzzy search works like fzf and matches both titles and prompt text.
+- Fuzzy search works like fzf and matches titles, tags and prompt text.
+- You can list only the prompts with a tag, and search among those.
 - The library shows the most frequently copied prompts first. Search results
   show the most relevant first, and copy count breaks ties.
 - Each successful copy adds one to the prompt's count. Browsing, editing,
@@ -26,8 +28,9 @@ prompt in a few keystrokes, adapt it for the task at hand, and copy it.
   shortcut of its own. On Linux the desktop's shortcut settings can run it.
 - The window goes behind when you click another app, and drafts wait there.
   Opening the app again brings it back.
-- The left pane contains the search field and prompt list. The right pane
-  shows the selected prompt in a plain-text editor without Markdown rendering.
+- The left pane contains the search field, the tags to filter by and the prompt
+  list. The right pane shows the selected prompt in a plain-text editor without
+  Markdown rendering, with its tags below.
 - Use the keyboard to search, move through results, edit the selection,
   copy a prompt, or dismiss the window. The first nine prompts each show a
   number key that copies them.
