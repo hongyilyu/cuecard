@@ -194,9 +194,6 @@ pub struct Launcher {
     searching: Option<Task<()>>,
     /// What it finds shouldn't move the selection.
     stay: bool,
-    /// The search may no longer find what you saved since. It stays in the list until
-    /// you move on.
-    outdated: bool,
     /// What to copy, asked for before the search it was meant for had finished.
     copy_when_found: Option<Which>,
     /// The save, copy or deletion in progress. There is only ever one.
@@ -297,7 +294,6 @@ impl Launcher {
             confirming_delete: false,
             searching: None,
             stay: false,
-            outdated: false,
             copy_when_found: None,
             working: None,
             dismiss_when_done: false,
@@ -375,7 +371,6 @@ impl Launcher {
         });
         self.copy_when_found = None;
         self.stay = false;
-        self.outdated = false;
         self.searching = Some(cx.spawn_in(window, async move |this, cx| {
             let found = search.await;
             // Fails only when the window is gone.
@@ -480,7 +475,6 @@ impl Launcher {
 
     fn select(&mut self, card: Option<Card>, window: &mut Window, cx: &mut Context<Self>) {
         self.confirming_delete = false;
-        let moves = self.selected != card;
         self.selected = card;
         // Setting a field's value this way isn't an edit: it sends no change and
         // starts a new undo history.
@@ -492,17 +486,11 @@ impl Launcher {
         self.tags.update(cx, |field, cx| {
             field.set_value(tag_content(&content.tags, None), window, cx);
         });
-        if let Some(row) = self.selected_row() {
-            self.list.scroll_to_item(row, ScrollStrategy::Nearest);
-        }
+        self.scroll_to_selected();
         if card.is_none() {
             // The fields on the right are gone, and keys go nowhere without a focus.
             self.search
                 .update(cx, |search, cx| search.focus(window, cx));
-        }
-        if moves && self.outdated {
-            self.find(card.map(|card| Place { card, caret: None }), window, cx);
-            self.stay = true;
         }
         cx.notify();
     }
@@ -543,6 +531,8 @@ impl Launcher {
             }),
             Some((Field::Tags, range)) => self.tags.update(cx, |tags, cx| {
                 tags.focus(window, cx);
+                // The caret can't go into a tag that is one piece.
+                let _ = tags.set_tokens(tag_content(&tags.value(), Some(range.end)), cx);
                 tags.set_selected_range(range, cx);
             }),
             None => {}
@@ -554,6 +544,12 @@ impl Launcher {
         self.stay = true;
         self.failure = None;
         self.select(Some(card), window, cx);
+    }
+
+    fn scroll_to_selected(&self) {
+        if let Some(row) = self.selected_row() {
+            self.list.scroll_to_item(row, ScrollStrategy::Nearest);
+        }
     }
 
     fn selected_row(&self) -> Option<usize> {
@@ -654,11 +650,15 @@ impl Launcher {
         self.save_then(|_, _, _, _| {}, window, cx);
     }
 
-    /// Shows each tag as one piece, the way they are saved unless you have changed them.
+    /// Shows the tags the way they are saved, each as one piece, unless you have changed
+    /// them.
     fn show_saved_tags(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(card) = self.selected else {
             return;
         };
+        if self.drafts.get(&card).is_some_and(|it| it.tags.is_some()) {
+            return;
+        }
         let tags = self.content(card).tags;
         self.tags.update(cx, |field, cx| {
             let composing = field.marked_text_range(window, cx).is_some();
@@ -739,10 +739,7 @@ impl Launcher {
                 self.prompts.insert(row, prompt);
             }
         }
-        if let Some(row) = self.selected_row() {
-            self.list.scroll_to_item(row, ScrollStrategy::Nearest);
-        }
-        self.outdated = !self.search.read(cx).value().trim().is_empty();
+        self.scroll_to_selected();
         self.update_filters(cx);
         if changed_elsewhere {
             self.refresh(window, cx);

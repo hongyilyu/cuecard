@@ -622,23 +622,20 @@ mod save {
     }
 
     #[gpui::test]
-    fn lets_go_of_what_the_search_no_longer_finds(cx: &mut TestAppContext) {
-        let library = FakeLibrary::with(&[(None, "one apple"), (None, "two apples")]);
+    fn leaves_your_place_in_a_tag_you_change_meanwhile(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
         let (launcher, cx) = open(library.clone(), cx);
-        cx.simulate_input("apple");
-        cx.run_until_parked();
 
-        press("tab tab primary-a", cx);
-        cx.simulate_input("one pear");
-        press("primary-s", cx);
-        assert_eq!(labels(&launcher, cx), ["one pear", "two apples"]);
-        launcher.update_in(cx, |launcher, window, cx| {
-            launcher.select_next(&SelectNext, window, cx);
-        });
+        press("primary-t", cx);
+        cx.simulate_input("cd");
+        press("left", cx);
+        cx.update(|window, cx| window.dispatch_action(Box::new(Save), cx));
+        press_without_waiting("o", cx);
         cx.run_until_parked();
+        press("o", cx);
 
-        assert_eq!(labels(&launcher, cx), ["two apples"]);
-        assert_eq!(page(&launcher, cx).1, "two apples");
+        assert_eq!(library.prompts.lock().unwrap()[0].tags, ["cd"]);
+        assert_eq!(tags(&launcher, cx), "cood");
     }
 
     #[gpui::test]

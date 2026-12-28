@@ -58,6 +58,28 @@ fn picks_up_a_new_prompt_with_nothing_in_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn picks_up_in_the_middle_of_a_tag(cx: &mut TestAppContext) {
+    let card = Card::Saved(1);
+    let draft = Draft {
+        tags: Some("git codreview".into()),
+        ..Default::default()
+    };
+    let session = Session {
+        place: Some(Place {
+            card,
+            caret: Some((Field::Tags, 7..7)),
+        }),
+        drafts: HashMap::from([(card, draft)]),
+        ..Default::default()
+    };
+    let (launcher, cx) = open_with(session, FakeLibrary::with(PROMPTS), cx);
+
+    cx.simulate_input("e");
+
+    assert_eq!(tags(&launcher, cx), "git codereview");
+}
+
+#[gpui::test]
 fn picks_up_in_the_title_and_the_tags_too(cx: &mut TestAppContext) {
     for (field, end, expected) in [
         (Field::Title, 6, ("Commits", "git ")),

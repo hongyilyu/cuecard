@@ -163,9 +163,13 @@ impl Launcher {
                             .hover(|tag| tag.bg(palette.hover))
                     })
                     .child(tag_label(name.clone(), palette))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let filter = (!on).then(|| name.to_string());
-                        this.set_filter(filter, window, cx);
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        // The first click of a double-click can put another tag under
+                        // the mouse.
+                        if on || event.click_count() == 1 {
+                            let filter = (!on).then(|| name.to_string());
+                            this.set_filter(filter, window, cx);
+                        }
                     }))
             }))
     }

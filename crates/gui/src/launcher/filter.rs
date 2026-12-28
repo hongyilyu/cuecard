@@ -56,8 +56,10 @@ impl Launcher {
     }
 
     fn scroll_to_filter(&self) {
-        let mut filters = self.filters().into_iter().map(Some);
-        if let Some(place) = filters.position(|tag| tag == self.filter) {
+        let Some(filter) = &self.filter else {
+            return;
+        };
+        if let Some(place) = self.filters().iter().position(|tag| tag == filter) {
             self.filter_row.scroll_to_item(place);
         }
     }
@@ -70,12 +72,15 @@ impl Launcher {
     ) {
         self.filter = tag;
         self.failure = None;
+        self.confirming_delete = false;
         let stays = match self.selected {
             Some(Card::New) => true,
             Some(card) => self.prompt(card).is_some_and(|it| self.passes_filter(it)),
             None => false,
         };
-        if !stays {
+        if stays {
+            self.scroll_to_selected();
+        } else {
             self.select(self.best(), window, cx);
         }
         // So that the arrow keys and Enter go on from here.
@@ -103,12 +108,12 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.has_tags {
-            return;
-        }
         // Between the last tag and the first there is no filter.
         let mut places = vec![None];
         places.extend(self.filters().into_iter().map(Some));
+        if places.len() == 1 {
+            return;
+        }
         let place = places.iter().position(|tag| *tag == self.filter);
         let place = step(place.unwrap_or_default(), places.len());
         self.set_filter(places.swap_remove(place), window, cx);

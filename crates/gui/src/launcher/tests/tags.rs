@@ -196,6 +196,66 @@ fn change_nothing_about_the_keys_when_there_are_none(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn change_nothing_about_the_keys_when_a_search_finds_none(cx: &mut TestAppContext) {
+    let (launcher, cx) = open(FakeLibrary::tagged(["git", "", ""]), cx);
+    cx.simulate_input("error");
+    cx.run_until_parked();
+
+    press("tab tab ctrl-tab x", cx);
+
+    assert_eq!(page(&launcher, cx).1, "xExplain this error.");
+}
+
+#[gpui::test]
+fn take_back_the_question_about_deleting(cx: &mut TestAppContext) {
+    let library = FakeLibrary::tagged(["git", "", ""]);
+    let (_, cx) = open(library.clone(), cx);
+
+    press("primary-shift-backspace ctrl-tab enter", cx);
+
+    assert_eq!(library.bodies().len(), 3);
+    assert_eq!(library.copied(), [(1, "Find bugs.".into())]);
+}
+
+#[gpui::test]
+fn never_turn_on_another_with_a_double_click(cx: &mut TestAppContext) {
+    let (launcher, cx) = open(FakeLibrary::tagged(["git", "code", ""]), cx);
+    let first_tag = gpui::point(gpui::px(20.), gpui::px(46. + 11.));
+    press("ctrl-tab ctrl-tab primary-t primary-a backspace enter", cx);
+    assert_eq!(filters(&launcher, cx), "[git] code");
+
+    click(first_tag, 1, cx);
+    click(first_tag, 2, cx);
+
+    assert_eq!(filters(&launcher, cx), "code");
+}
+
+#[gpui::test]
+fn come_into_view_with_the_prompt_you_are_on(cx: &mut TestAppContext) {
+    let library = FakeLibrary::with(&[(None, "Say hello."); 60]);
+    let names = ["first-long-tag", "second-long-tag", "third-long-tag", "z"];
+    for (id, name) in iter::zip(57.., names) {
+        library.edit(id, None, Some(name), None).unwrap();
+    }
+    let (launcher, cx) = open(library, cx);
+    let offsets = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        launcher.read_with(cx, |launcher, _| {
+            let list = launcher.list.0.borrow().base_handle.offset().y;
+            (list, launcher.filter_row.offset().x)
+        })
+    };
+
+    press("ctrl-shift-tab", cx);
+    let (list, tags) = offsets(cx);
+    assert_eq!(list, gpui::px(0.));
+    assert!(tags < gpui::px(0.), "the tag is out of view");
+    press("ctrl-tab", cx);
+
+    assert!(offsets(cx).0 < gpui::px(0.), "the prompt is out of view");
+}
+
+#[gpui::test]
 fn narrow_a_search_and_stay_while_you_type(cx: &mut TestAppContext) {
     let library = FakeLibrary::tagged(["git", "git", ""]);
     let (launcher, cx) = open(library.clone(), cx);
