@@ -1,9 +1,5 @@
-//! What only macOS needs: the global shortcut, the menu bar and the right display.
+//! What only macOS needs: the menu bar and the right display.
 
-use global_hotkey::{
-    GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
-    hotkey::{Code, HotKey, Modifiers},
-};
 use gpui::{App, DisplayId, KeyBinding, Menu, MenuItem, OsAction, actions};
 use gpui_base::input;
 use objc2::MainThreadMarker;
@@ -13,23 +9,6 @@ use objc2_foundation::{NSNumber, ns_string};
 use crate::launcher::{Copy, Dismiss, NewPrompt, Save};
 
 actions!(cuecard, [Open, Hide, Quit]);
-
-/// Calls `on_press` for each press of ⌃⌥P in any app, until the result is dropped.
-pub fn register_shortcut(
-    on_press: impl Fn() + Send + Sync + 'static,
-) -> global_hotkey::Result<GlobalHotKeyManager> {
-    let manager = GlobalHotKeyManager::new()?;
-    manager.register(HotKey::new(
-        Some(Modifiers::CONTROL | Modifiers::ALT),
-        Code::KeyP,
-    ))?;
-    GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
-        if event.state == HotKeyState::Pressed {
-            on_press();
-        }
-    }));
-    Ok(manager)
-}
 
 /// `show` brings up the window. Without one, it is the only item that can.
 pub fn set_menus(show: impl Fn() + 'static, cx: &mut App) {

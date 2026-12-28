@@ -32,9 +32,8 @@ sudo dnf install gcc pkgconf-pkg-config fontconfig-devel wayland-devel \
 ### macOS
 
 Run `scripts/bundle-macos.sh` and move `target/Cuecard.app` to your Applications
-folder. Open it once, then press **⌃⌥P** in any app. To have the shortcut after a
-restart, add Cuecard to your login items in System Settings. Its window then
-opens when you log in.
+folder. Open it from the Dock, Spotlight or a launcher such as Raycast. It stays
+in the Dock when you close the window, so the next time is quicker.
 
 ### Linux
 
@@ -74,8 +73,8 @@ On Linux, use Ctrl for ⌘. If your keyboard needs Shift to type a digit, hold i
 Copying a prompt you changed saves it first. To copy the changed text without
 saving it, select it all and copy it as in any other app.
 
-The shortcut that opens Cuecard also brings the window forward when it is behind
-another one, and dismisses it when it is in front with nothing unsaved.
+On Linux, the shortcut that opens Cuecard also brings the window forward when it
+is behind another one, and dismisses it when it is in front with nothing unsaved.
 
 ## Command line
 
@@ -121,10 +120,9 @@ something else or log out.
 
 ## How it works
 
-- Open Cuecard with your shortcut. The left pane lists prompts by copy
-  count, most used first. Fuzzy search matches both the optional title and
-  the prompt text, and puts the most relevant first. Untitled prompts use
-  their first non-blank line as a label.
+- The left pane lists prompts by copy count, most used first. Fuzzy search
+  matches both the optional title and the prompt text, and puts the most relevant
+  first. Untitled prompts use their first non-blank line as a label.
 - Select a prompt to see its full plain text in the right pane and edit it
   directly. A pencil in the list marks what isn't saved. **Cancel** drops those
   changes, and so does closing the window.
