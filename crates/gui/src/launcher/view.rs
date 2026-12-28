@@ -1,0 +1,516 @@
+//! How the window looks.
+
+use gpui::{
+    AnyElement, App, ClickEvent, Context, Entity, Focusable, FontWeight, IntoElement, MouseButton,
+    Render, Role, SharedString, Stateful, Window, div, prelude::*, px, svg, uniform_list,
+};
+use gpui_base::input::{Input, InputBaseState, InputEditorStyle, InputModeKind, Textarea};
+
+use super::{Cancel, Card, ConfirmDelete, Copy, Delete, Launcher, NewPrompt};
+use crate::{
+    frame,
+    theme::{PENCIL, PLUS, Palette, SEARCH, TRASH},
+};
+
+/// Enough of a prompt to fill its line in the list.
+const SNIPPET_LENGTH: usize = 120;
+
+impl Render for Launcher {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = Palette::new(window.appearance());
+        style_field(&self.search, palette, cx);
+        style_field(&self.title, palette, cx);
+        style_field(&self.text, palette, cx);
+
+        let content = div()
+            .id("launcher")
+            .key_context(if self.confirming_delete {
+                "Launcher Confirming"
+            } else {
+                "Launcher"
+            })
+            .on_action(cx.listener(Self::cancel))
+            .on_action(cx.listener(Self::dismiss))
+            .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::copy_number))
+            .on_action(cx.listener(Self::save))
+            .on_action(cx.listener(Self::new_prompt))
+            .on_action(cx.listener(Self::delete))
+            .on_action(cx.listener(Self::confirm_delete))
+            .on_action(cx.listener(Self::select_previous))
+            .on_action(cx.listener(Self::select_next))
+            .on_action(cx.listener(Self::edit_search))
+            .on_action(cx.listener(Self::edit_title))
+            .on_action(cx.listener(Self::edit_text))
+            .size_full()
+            .flex()
+            .font_family(self.font.clone())
+            .text_size(px(13.))
+            .text_color(palette.text)
+            .child(self.render_list(palette, cx))
+            .child(self.render_page(palette, window, cx));
+        frame::frame(content, palette, window)
+    }
+}
+
+impl Launcher {
+    fn render_list(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let cards = self.cards();
+        let list = if cards.is_empty() && self.searching.is_none() && self.failure.is_none() {
+            let query = self.search.read(cx).value();
+            let nothing = if query.trim().is_empty() {
+                "No prompts yet".to_owned()
+            } else {
+                format!("No prompts match “{query}”")
+            };
+            div()
+                .px(px(9.))
+                .pt(px(8.))
+                .text_color(palette.secondary)
+                .child(nothing)
+                .into_any_element()
+        } else {
+            uniform_list(
+                "prompts",
+                cards.len(),
+                cx.processor(move |this, rows: std::ops::Range<usize>, _, cx| {
+                    let cards = this.cards();
+                    cards[rows]
+                        .iter()
+                        .map(|card| this.render_card(*card, palette, cx))
+                        .collect()
+                }),
+            )
+            .track_scroll(&self.list)
+            .size_full()
+            .into_any_element()
+        };
+
+        div()
+            .w(px(256.))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(palette.line)
+            .child(
+                frame::draggable(div().id("search-bar"))
+                    .key_context("Search")
+                    .h(px(46.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(9.))
+                    .px(px(15.))
+                    .text_size(px(14.))
+                    .child(icon(SEARCH, palette))
+                    .child(
+                        div()
+                            .flex_1()
+                            // Selecting text here must not drag the window along.
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(Input::new(&self.search)),
+                    ),
+            )
+            .child(
+                div()
+                    .id("prompt-list")
+                    .role(Role::ListBox)
+                    .aria_label("Prompts")
+                    .flex_1()
+                    .min_h_0()
+                    .px(px(8.))
+                    .child(list),
+            )
+    }
+
+    fn render_card(&self, card: Card, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let selected = self.selected == Some(card);
+        let edited = self.drafts.contains_key(&card);
+        let copy_keys = self.number(card).map(|number| keys(&number.to_string()));
+        let (key, label, snippet) = match self.prompt(card) {
+            Some(prompt) => (
+                prompt.id.to_string(),
+                prompt.label.clone(),
+                snippet(
+                    &prompt.body,
+                    prompt.title.is_none().then_some(&prompt.label),
+                ),
+            ),
+            None => (
+                "new".to_owned(),
+                "New prompt".to_owned(),
+                snippet(&self.content(card).1, None),
+            ),
+        };
+        let hint = [
+            edited.then(|| "Edited".to_owned()),
+            copy_keys.as_ref().map(|keys| format!("{keys} copies it")),
+        ];
+        div()
+            .id(SharedString::from(key))
+            .role(Role::ListBoxOption)
+            .aria_label(label.clone())
+            .aria_description(hint.into_iter().flatten().collect::<Vec<_>>().join(", "))
+            .aria_selected(selected)
+            .w_full()
+            .h(px(50.))
+            .pb(px(1.))
+            .child(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .gap(px(1.))
+                    .px(px(9.))
+                    .rounded(px(8.))
+                    .when(selected, |row| row.bg(palette.selected))
+                    .when(!selected, |row| row.hover(|row| row.bg(palette.hover)))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.))
+                            .line_height(px(18.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(label),
+                            )
+                            .when(edited, |row| row.child(pencil(palette)))
+                            .children(copy_keys.map(|keys| {
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(palette.secondary)
+                                    .child(keys)
+                            })),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .h(px(16.))
+                            .line_height(px(16.))
+                            .text_size(px(12.))
+                            .text_color(palette.secondary)
+                            .child(snippet),
+                    ),
+            )
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if this.selected != Some(card) {
+                    this.pick(card, window, cx);
+                }
+                // So that the arrow keys and Enter go on from here.
+                this.search
+                    .update(cx, |search, cx| search.focus(window, cx));
+                if event.click_count() == 2 {
+                    this.copy(&Copy, window, cx);
+                }
+            }))
+            .into_any_element()
+    }
+
+    fn render_page(
+        &self,
+        palette: Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let corners = frame::window_corners(window);
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .bg(palette.page)
+            .rounded_tr(corners.top_right)
+            .rounded_br(corners.bottom_right)
+            .child(
+                frame::draggable(div().id("page-bar"))
+                    .h(px(46.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(2.))
+                    .px(px(10.))
+                    .when(self.selected.is_some(), |bar| {
+                        bar.child(icon_button("delete", "Delete", TRASH, palette).on_click(
+                            cx.listener(|this, _, window, cx| this.delete(&Delete, window, cx)),
+                        ))
+                    })
+                    .child(icon_button("new", "New prompt", PLUS, palette).on_click(
+                        cx.listener(|this, _, window, cx| this.new_prompt(&NewPrompt, window, cx)),
+                    )),
+            )
+            .map(|page| match self.selected {
+                Some(_) => page
+                    .child(
+                        div()
+                            .key_context("Title")
+                            .flex_none()
+                            .px(px(26.))
+                            .pb(px(8.))
+                            .text_size(px(20.))
+                            .line_height(px(26.))
+                            .font_weight(FontWeight::BOLD)
+                            .child(Input::new(&self.title)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .pl(px(26.))
+                            .pr(px(14.))
+                            .text_size(px(14.))
+                            .line_height(px(22.))
+                            .child(Textarea::new(&self.text)),
+                    ),
+                None => page.child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(palette.secondary)
+                        .when(self.searching.is_none(), |page| {
+                            page.child(format!("Press {} to write a new prompt", keys("N")))
+                        }),
+                ),
+            })
+            .child(self.render_footer(palette, window, cx))
+    }
+
+    fn render_footer(
+        &self,
+        palette: Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let footer = div()
+            .min_h(px(44.))
+            .py(px(5.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .pl(px(26.))
+            .pr(px(9.))
+            .border_t_1()
+            .border_color(palette.line)
+            .text_size(px(12.));
+
+        if self.confirming_delete {
+            return footer
+                .child(status("Delete for good?".into()))
+                .child(
+                    button("cancel-delete", "Cancel", "Esc", palette).on_click(
+                        cx.listener(|this, _, window, cx| this.cancel(&Cancel, window, cx)),
+                    ),
+                )
+                .child(
+                    button("confirm-delete", "Delete", "↵", palette)
+                        .text_color(palette.red)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.confirm_delete(&ConfirmDelete, window, cx)
+                        })),
+                );
+        }
+
+        let status = if let Some(failure) = &self.failure {
+            status(failure.clone().into())
+                .whitespace_normal()
+                .line_clamp(3)
+                .text_color(palette.red)
+        } else if self.editing().is_some() {
+            status("".into())
+        } else {
+            let copies = self
+                .selected
+                .and_then(|card| self.prompt(card))
+                .map(|prompt| copies(prompt.copy_count));
+            status(copies.unwrap_or_default().into()).text_color(palette.secondary)
+        };
+        // Enter alone copies while you search. In the text it starts a new line.
+        let copy_keys = if self.search.focus_handle(cx).is_focused(window) {
+            "↵".to_owned()
+        } else {
+            keys("↵")
+        };
+        // A click can put another of these buttons under the mouse, and the second click
+        // of a double-click wasn't meant for it.
+        footer
+            .when(self.editing().is_some(), |footer| {
+                // Lines the word up with the text above.
+                footer
+                    .pl(px(17.))
+                    .child(
+                        button("cancel", "Cancel", "Esc", palette).on_click(cx.listener(
+                            |this, event: &ClickEvent, window, cx| {
+                                if event.click_count() == 1 {
+                                    this.cancel(&Cancel, window, cx);
+                                }
+                            },
+                        )),
+                    )
+            })
+            .child(status)
+            .when(
+                self.selected.is_some_and(|card| self.has_text(card)),
+                |footer| {
+                    let label = match self.editing() {
+                        Some(_) => "Save and Copy",
+                        None => "Copy",
+                    };
+                    footer.child(
+                        button("copy", label, &copy_keys, palette).on_click(cx.listener(
+                            |this, event: &ClickEvent, window, cx| {
+                                if event.click_count() == 1 {
+                                    this.copy(&Copy, window, cx);
+                                }
+                            },
+                        )),
+                    )
+                },
+            )
+    }
+}
+
+fn style_field<M: InputModeKind>(
+    field: &Entity<InputBaseState<M>>,
+    palette: Palette,
+    cx: &mut App,
+) {
+    field.update(cx, |field, _| {
+        field.set_editor_style(InputEditorStyle {
+            foreground: palette.text,
+            muted_foreground: palette.faint,
+            selection: palette.highlight,
+            caret: palette.amber,
+            ..Default::default()
+        });
+    });
+}
+
+fn icon(path: &'static str, palette: Palette) -> impl IntoElement {
+    svg()
+        .path(path)
+        .size(px(16.))
+        .flex_none()
+        .text_color(palette.secondary)
+}
+
+/// Marks what you changed and haven't saved.
+fn pencil(palette: Palette) -> impl IntoElement {
+    svg()
+        .path(PENCIL)
+        .size(px(12.))
+        .flex_none()
+        .text_color(palette.amber)
+}
+
+fn status(text: SharedString) -> gpui::Div {
+    div().flex_1().min_w_0().truncate().child(text)
+}
+
+fn icon_button(
+    id: &'static str,
+    label: &'static str,
+    path: &'static str,
+    palette: Palette,
+) -> Stateful<gpui::Div> {
+    pressable(id, label)
+        .size(px(28.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(7.))
+        .hover(|button| button.bg(palette.selected))
+        .child(icon(path, palette))
+}
+
+fn button(
+    id: &'static str,
+    label: &'static str,
+    keys: &str,
+    palette: Palette,
+) -> Stateful<gpui::Div> {
+    pressable(id, label)
+        .flex_none()
+        .h(px(28.))
+        .flex()
+        .items_center()
+        .gap(px(7.))
+        .pl(px(9.))
+        .pr(px(6.))
+        .rounded(px(7.))
+        .hover(|button| button.bg(palette.hover))
+        .text_color(palette.text)
+        .font_weight(FontWeight::MEDIUM)
+        .child(label)
+        .child(
+            div()
+                .h(px(18.))
+                .min_w(px(18.))
+                .px(px(5.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(5.))
+                .bg(palette.selected)
+                .text_size(px(11.))
+                .text_color(palette.secondary)
+                .child(keys.to_owned()),
+        )
+}
+
+/// A button that leaves the keyboard focus where it is.
+fn pressable(id: &'static str, label: &'static str) -> Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        // Otherwise a press here would also drag the window.
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+}
+
+fn keys(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("⌘{key}")
+    } else {
+        format!("Ctrl {key}")
+    }
+}
+
+fn copies(count: i64) -> String {
+    match count {
+        0 => "Never copied".to_owned(),
+        1 => "Copied once".to_owned(),
+        count => format!("Copied {count} times"),
+    }
+}
+
+/// The start of a prompt on one line, leaving out the line that is its label.
+fn snippet(text: &str, label: Option<&String>) -> String {
+    let text = text.trim_start();
+    let text = label
+        .and_then(|label| text.strip_prefix(label.as_str()))
+        .unwrap_or(text);
+    let mut snippet = String::new();
+    for word in text.split_whitespace() {
+        if snippet.len() > SNIPPET_LENGTH {
+            break;
+        }
+        if !snippet.is_empty() {
+            snippet.push(' ');
+        }
+        snippet.push_str(word);
+    }
+    snippet
+}

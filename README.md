@@ -1,12 +1,10 @@
 # Cuecard
 
 Cuecard is a local prompt library for macOS and Linux. The goal is to open a
-small window, find a saved prompt, and copy it in a few keystrokes. You can
-also adapt a prompt for one use without changing the original.
+small window, find a saved prompt, and copy it in a few keystrokes.
 
-**Project status** — The `cuecard` command works. The desktop app still only
-prints its name and version. See the [product roadmap](docs/roadmap.md) for the
-planned MVP and what comes next.
+**Project status** — The `cuecard` command and the desktop app work. See the
+[product roadmap](docs/roadmap.md) for what comes next.
 
 ## Build and run
 
@@ -17,6 +15,67 @@ cargo build --workspace --locked
 cargo run --bin cuecard -- --help
 cargo run --bin cuecard-gui
 ```
+
+On Linux the desktop app needs a few system libraries.
+
+```sh
+# Debian and Ubuntu
+sudo apt install build-essential pkg-config libfontconfig-dev libwayland-dev \
+  libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1
+# Fedora
+sudo dnf install gcc pkgconf-pkg-config fontconfig-devel wayland-devel \
+  libxkbcommon-devel libxcb-devel libxkbcommon-x11-devel vulkan-loader
+```
+
+## Desktop app
+
+### macOS
+
+Run `scripts/bundle-macos.sh` and move `target/Cuecard.app` to your Applications
+folder. Open it once, then press **⌃⌥P** in any app. To have the shortcut after a
+restart, add Cuecard to your login items in System Settings. Its window then
+opens when you log in.
+
+### Linux
+
+Install both programs with `cargo install --path crates/cli --locked` and
+`cargo install --path crates/gui --locked`. Then add a keyboard shortcut that
+runs `cuecard-gui` in your desktop's settings. If it can't find the command, use
+the full path, `~/.cargo/bin/cuecard-gui`.
+
+- **GNOME** — Settings, Keyboard, View and Customize Shortcuts, Custom Shortcuts
+- **KDE Plasma** — System Settings, Keyboard, Shortcuts, Add New, Command
+- **Sway** — `bindsym --no-repeat Ctrl+Alt+p exec cuecard-gui` and
+  `for_window [app_id="cuecard"] floating enable`
+
+Desktops without a clipboard manager, such as plain Sway, drop text you copied
+with Ctrl+C when the window closes. **Copy** always keeps it.
+
+### Keys
+
+| Keys | What they do |
+| --- | --- |
+| Type | Search |
+| ↑ ↓ | Move through the list |
+| ↵ in the search | Copy and dismiss |
+| ⌘↵ | Copy and dismiss, from anywhere |
+| ⌘1 to ⌘9 | Copy the prompt with that number in the list and dismiss |
+| ⇥ | Go from the search to the title, then the text |
+| ⌘F | Go back to the search |
+| ⌘S | Save without copying |
+| ⌘N | Write a new prompt |
+| ⇧⌘⌫, then ↵ | Delete |
+| Esc | Cancel your changes, or else dismiss |
+| ⌘W | Dismiss |
+
+On Linux, use Ctrl for ⌘. If your keyboard needs Shift to type a digit, hold it for
+⌘1 to ⌘9 too.
+
+Copying a prompt you changed saves it first. To copy the changed text without
+saving it, select it all and copy it as in any other app.
+
+The shortcut that opens Cuecard also brings the window forward when it is behind
+another one, and dismisses it when it is in front with nothing unsaved.
 
 ## Command line
 
@@ -60,18 +119,18 @@ On Linux, copied text is lost when the program that copied it exits. `cuecard
 copy` therefore leaves a small background process holding the text until you copy
 something else or log out.
 
-## How it will work
+## How it works
 
-- Open Cuecard with a global shortcut. The left pane lists prompts by copy
+- Open Cuecard with your shortcut. The left pane lists prompts by copy
   count, most used first. Fuzzy search matches both the optional title and
   the prompt text, and puts the most relevant first. Untitled prompts use
   their first non-blank line as a label.
-- Select a prompt to see its full plain text in the right pane. Edit it
-  directly and choose **Save** to update the library. Closing the window
-  discards unsaved edits.
-- Choose **Copy** to put the current text on the clipboard and dismiss the
-  window. A successful copy increments the original prompt's count, even
-  when copying a draft. Browsing and editing leave the count unchanged.
+- Select a prompt to see its full plain text in the right pane and edit it
+  directly. A pencil in the list marks what isn't saved. **Cancel** drops those
+  changes, and so does closing the window.
+- Choose **Copy** to put the text on the clipboard and dismiss the window. If you
+  changed the prompt, this is **Save and Copy**. A successful copy adds one to
+  the prompt's count. Browsing and editing leave the count unchanged.
 
 ## Workspace
 
@@ -80,8 +139,8 @@ something else or log out.
 | `cuecard` | [cuecard-cli](crates/cli) | Non-interactive commands, JSON output, SQLite storage, search, ranking, and clipboard access |
 | `cuecard-gui` | [cuecard-gui](crates/gui) | GPUI window, keyboard navigation, selection, and in-memory drafts |
 
-The desktop app will invoke the CLI as a subprocess. Only the CLI will
-access the database. This gives other launchers the same interface as the
+The desktop app invokes the CLI as a subprocess. Only the CLI accesses the
+database. This gives other launchers the same interface as the
 desktop app.
 
 ## Development checks
