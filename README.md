@@ -91,7 +91,7 @@ npm run dev
 ```
 
 Press Ctrl+C once **Search Prompts** shows up in Raycast. The extension stays.
-After you update Cuecard, run these again.
+Run these again when the `raycast` folder has changed.
 
 Type to search, press ⌘P to list only the prompts with one tag, and press ↵ to
 copy. Search, order and copy counts are the same as in the desktop app. To write

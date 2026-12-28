@@ -66,7 +66,7 @@ logic, so the MVP needs no separate core crate.
 
 On macOS, Raycast can search the library, filter by tag and copy a prompt. It
 runs the CLI like the desktop app does, so the order and the copy counts are the
-same. Writing, editing and deleting stay in the desktop app.
+same. It does not write, edit or delete prompts.
 
 ## Post-MVP
 

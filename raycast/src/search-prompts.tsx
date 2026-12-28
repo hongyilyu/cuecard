@@ -12,7 +12,7 @@ export default function SearchPrompts() {
   const [tag, setTag] = useState("");
   const library = usePromise(list, ["", ""], options);
   const found = usePromise(list, [query, tag], options);
-  const tags = byUse(library.data ?? []);
+  const tags = tagsByCount(library.data ?? []);
 
   return (
     <List
@@ -24,8 +24,8 @@ export default function SearchPrompts() {
         tags.length > 0 ? (
           <List.Dropdown tooltip="Filter by Tag" onChange={setTag}>
             <List.Dropdown.Item title="All Tags" value="" />
-            {tags.map((tag) => (
-              <List.Dropdown.Item key={tag} title={tag} value={tag} />
+            {tags.map((name) => (
+              <List.Dropdown.Item key={name} title={name} value={name} />
             ))}
           </List.Dropdown>
         ) : null
@@ -33,7 +33,7 @@ export default function SearchPrompts() {
     >
       {found.error ? (
         <List.EmptyView icon={Icon.Warning} title="Can't Open Your Prompts" description={found.error.message} />
-      ) : library.data?.length === 0 ? (
+      ) : found.data?.length === 0 && !query && !tag ? (
         <List.EmptyView title="No Prompts Yet" description="Write your first one in the Cuecard app." />
       ) : (
         found.data?.map((prompt) => <Item key={prompt.id} prompt={prompt} />)
@@ -84,17 +84,17 @@ async function copyAndClose(prompt: Prompt) {
 }
 
 /** Every tag, most common first. */
-function byUse(prompts: Prompt[]): string[] {
+function tagsByCount(prompts: Prompt[]): string[] {
   const counts = new Map<string, number>();
   for (const tag of prompts.flatMap((prompt) => prompt.tags)) {
     counts.set(tag, (counts.get(tag) ?? 0) + 1);
   }
-  return [...counts].sort(([a, m], [b, n]) => n - m || a.localeCompare(b)).map(([tag]) => tag);
+  return [...counts].sort(([a, m], [b, n]) => n - m || (a < b ? -1 : 1)).map(([tag]) => tag);
 }
 
 /** Markdown that shows `text` as it is, inside a fence longer than any in the text. */
 function plain(text: string): string {
-  const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map((ticks) => ticks.length));
   const fence = "`".repeat(longest + 1);
   return `${fence}\n${text}\n${fence}`;
 }
