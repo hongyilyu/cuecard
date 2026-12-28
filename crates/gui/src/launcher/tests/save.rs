@@ -107,6 +107,8 @@ fn keeps_what_is_undone_before_you_move_on(cx: &mut TestAppContext) {
     press("primary-t", cx);
     cx.simulate_input("x");
     cx.update(|window, cx| window.dispatch_action(Box::new(Save), cx));
+    // The first only takes the tag apart.
+    press_without_waiting("backspace", cx);
     press_without_waiting("backspace", cx);
     press_without_waiting("tab", cx);
     press_without_waiting("down", cx);
@@ -192,7 +194,25 @@ fn leaves_no_draft_when_it_fails_and_the_change_was_undone(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn leaves_your_place_in_a_tag_you_change_meanwhile(cx: &mut TestAppContext) {
+fn starts_another_tag_when_you_type_on(cx: &mut TestAppContext) {
+    let library = FakeLibrary::tagged(["code", "", ""]);
+    let (_, cx) = open(library.clone(), cx);
+
+    press("primary-t", cx);
+    cx.simulate_input("git");
+    for key in ["enter", "c", "o", "d", "e"] {
+        press_without_waiting(key, cx);
+    }
+    // The tag typed so far is the same as another one.
+    cx.run_until_parked();
+    press("x enter", cx);
+
+    let tags = library.prompts.lock().unwrap()[0].tags.clone();
+    assert_eq!(tags, ["code", "git", "codex"]);
+}
+
+#[gpui::test]
+fn starts_another_tag_from_inside_one_too(cx: &mut TestAppContext) {
     let library = FakeLibrary::with(PROMPTS);
     let (launcher, cx) = open(library.clone(), cx);
 
@@ -205,7 +225,23 @@ fn leaves_your_place_in_a_tag_you_change_meanwhile(cx: &mut TestAppContext) {
     press("o", cx);
 
     assert_eq!(library.prompts.lock().unwrap()[0].tags, ["cd"]);
-    assert_eq!(tags(&launcher, cx), "cood");
+    assert_eq!(tags(&launcher, cx), "cd oo");
+}
+
+#[gpui::test]
+fn still_says_why_it_failed_when_you_leave_the_tags(cx: &mut TestAppContext) {
+    let library = FakeLibrary::with(PROMPTS);
+    let (launcher, cx) = open(library.clone(), cx);
+
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    press("primary-t", cx);
+    cx.simulate_input("git");
+    *library.broken.lock().unwrap() = true;
+    press("enter", cx);
+    press("tab", cx);
+
+    assert!(failure(&launcher, cx).is_some());
 }
 
 #[gpui::test]

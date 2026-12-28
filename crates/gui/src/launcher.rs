@@ -653,10 +653,6 @@ impl Launcher {
     }
 
     fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editing().is_none() {
-            // Perhaps you took a tag apart and put it back together.
-            self.finish_tags(window, cx);
-        }
         self.save_then(|_, _, _, _| {}, window, cx);
     }
 
@@ -678,6 +674,8 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Not when it is done, as you may be typing the next tag by then.
+        self.finish_tags(window, cx);
         let card = self.editing().filter(|card| self.has_text(*card));
         let Some(card) = card.filter(|_| self.working.is_none()) else {
             return;
@@ -742,10 +740,6 @@ impl Launcher {
         self.scroll_to_selected();
         if changed_elsewhere {
             self.refresh(window, cx);
-        }
-        let tags_left = self.drafts.get(&saved).is_some_and(|it| it.tags.is_some());
-        if self.selected == Some(saved) && !tags_left {
-            self.finish_tags(window, cx);
         }
         cx.notify();
     }
