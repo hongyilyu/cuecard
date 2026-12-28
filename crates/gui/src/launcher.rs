@@ -157,7 +157,6 @@ pub enum Answer {
 /// What a window starts with.
 #[derive(Default)]
 pub struct Session {
-    pub notice: Option<String>,
     pub size: Option<Size<Pixels>>,
     query: String,
     place: Option<Place>,
@@ -288,7 +287,6 @@ impl Launcher {
             _subscriptions: subscriptions,
         };
         this.find(session.place, window, cx);
-        this.failure = session.notice;
         this
     }
 
@@ -323,7 +321,6 @@ impl Launcher {
                 None
             };
             return Answer::Replace(Session {
-                notice: None,
                 size: Some(window.window_bounds().get_bounds().size),
                 query: self.search.read(cx).value().to_string(),
                 place: self.selected.map(|card| Place { card, caret }),

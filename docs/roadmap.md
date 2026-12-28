@@ -22,10 +22,10 @@ prompt in a few keystrokes, adapt it for the task at hand, and copy it.
 
 ### Desktop window
 
-- A global keyboard shortcut opens a compact GPUI window. On macOS the app
-  registers it. On Linux the desktop's own shortcut settings run the app.
+- Opening the app shows a compact GPUI window. The app sets up no keyboard
+  shortcut of its own. On Linux the desktop's shortcut settings can run it.
 - The window goes behind when you click another app, and drafts wait there.
-  The shortcut brings it back.
+  Opening the app again brings it back.
 - The left pane contains the search field and prompt list. The right pane
   shows the selected prompt in a plain-text editor without Markdown rendering.
 - Use the keyboard to search, move through results, edit the selection,

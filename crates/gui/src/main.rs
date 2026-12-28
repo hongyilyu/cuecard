@@ -74,27 +74,18 @@ fn start() -> io::Result<()> {
         gpui_base::init(cx);
         launcher::bind_keys(cx);
         // Not any earlier: gpui sets itself up on the promise that it has the only thread.
-        if let Err(error) = instance.listen(toggle.clone()) {
+        if let Err(error) = instance.listen(toggle) {
             eprintln!("Cuecard won't notice when it is started again: {error}");
         }
-        #[cfg_attr(not(target_os = "macos"), expect(unused_mut))]
-        let mut session = Session::default();
         #[cfg(target_os = "macos")]
-        let shortcut = {
+        {
             macos::set_menus(show, cx);
             // Gives the keyboard back to the app you came from.
             cx.on_window_closed(|cx, _| cx.hide()).detach();
-            let shortcut = macos::register_shortcut(toggle);
-            if let Err(error) = &shortcut {
-                session.notice = Some(format!("Couldn't set up the ⌃⌥P shortcut: {error}"));
-            }
-            shortcut
-        };
+        }
         cx.spawn(async move |cx| {
             let _instance = instance;
-            #[cfg(target_os = "macos")]
-            let _shortcut = shortcut;
-            serve(incoming, session, cx).await;
+            serve(incoming, cx).await;
         })
         .detach();
     });
@@ -102,10 +93,10 @@ fn start() -> io::Result<()> {
 }
 
 /// Opens the window, then opens, raises or dismisses it each time that's asked for.
-async fn serve(mut requests: UnboundedReceiver<Request>, session: Session, cx: &mut AsyncApp) {
+async fn serve(mut requests: UnboundedReceiver<Request>, cx: &mut AsyncApp) {
     let library = Arc::new(Cli::locate());
     let mut window: Option<WindowHandle<Launcher>> = None;
-    let mut next = Some(session);
+    let mut next = Some(Session::default());
     loop {
         if let Some(session) = next.take() {
             let library = library.clone();
