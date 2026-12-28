@@ -181,7 +181,7 @@ impl Launcher {
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(label),
                             )
-                            .when(edited, |row| row.child(pencil(palette).size(px(12.))))
+                            .when(edited, |row| row.child(pencil(palette)))
                             .children(copy_keys.map(|keys| {
                                 div()
                                     .text_size(px(11.5))
@@ -325,11 +325,8 @@ impl Launcher {
                 .whitespace_normal()
                 .line_clamp(3)
                 .text_color(palette.red)
-        } else if self
-            .selected
-            .is_some_and(|card| self.drafts.contains_key(&card))
-        {
-            div().flex_1().child(pencil(palette).size(px(14.)))
+        } else if self.editing().is_some() {
+            status("".into())
         } else {
             let copies = self
                 .selected
@@ -346,18 +343,21 @@ impl Launcher {
         // A click can put another of these buttons under the mouse, and the second click
         // of a double-click wasn't meant for it.
         footer
-            .child(status)
             .when(self.editing().is_some(), |footer| {
-                footer.child(
-                    button("cancel", "Cancel", "Esc", palette).on_click(cx.listener(
-                        |this, event: &ClickEvent, window, cx| {
-                            if event.click_count() == 1 {
-                                this.cancel(&Cancel, window, cx);
-                            }
-                        },
-                    )),
-                )
+                // Lines the word up with the text above.
+                footer
+                    .pl(px(17.))
+                    .child(
+                        button("cancel", "Cancel", "Esc", palette).on_click(cx.listener(
+                            |this, event: &ClickEvent, window, cx| {
+                                if event.click_count() == 1 {
+                                    this.cancel(&Cancel, window, cx);
+                                }
+                            },
+                        )),
+                    )
             })
+            .child(status)
             .when(
                 self.selected.is_some_and(|card| self.has_text(card)),
                 |footer| {
@@ -404,8 +404,12 @@ fn icon(path: &'static str, palette: Palette) -> impl IntoElement {
 }
 
 /// Marks what you changed and haven't saved.
-fn pencil(palette: Palette) -> gpui::Svg {
-    svg().path(PENCIL).flex_none().text_color(palette.amber)
+fn pencil(palette: Palette) -> impl IntoElement {
+    svg()
+        .path(PENCIL)
+        .size(px(12.))
+        .flex_none()
+        .text_color(palette.amber)
 }
 
 fn status(text: SharedString) -> gpui::Div {

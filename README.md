@@ -126,8 +126,8 @@ something else or log out.
   the prompt text, and puts the most relevant first. Untitled prompts use
   their first non-blank line as a label.
 - Select a prompt to see its full plain text in the right pane and edit it
-  directly. A pencil marks what isn't saved. **Cancel** drops those changes, and
-  so does closing the window.
+  directly. A pencil in the list marks what isn't saved. **Cancel** drops those
+  changes, and so does closing the window.
 - Choose **Copy** to put the text on the clipboard and dismiss the window. If you
   changed the prompt, this is **Save and Copy**. A successful copy adds one to
   the prompt's count. Browsing and editing leave the count unchanged.

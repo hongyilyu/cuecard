@@ -787,7 +787,7 @@ mod cancel {
 
         press("tab tab x primary-n y", cx);
         let size = cx.update(|window, _| window.viewport_size());
-        let position = gpui::point(size.width - gpui::px(210.), size.height - gpui::px(22.));
+        let position = gpui::point(gpui::px(300.), size.height - gpui::px(22.));
         for click_count in [1, 2] {
             cx.simulate_event(MouseDownEvent {
                 position,
