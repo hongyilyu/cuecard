@@ -743,7 +743,8 @@ impl Launcher {
         if changed_elsewhere {
             self.refresh(window, cx);
         }
-        if self.drafts.get(&saved).is_none_or(|it| it.tags.is_none()) {
+        let tags_left = self.drafts.get(&saved).is_some_and(|it| it.tags.is_some());
+        if self.selected == Some(saved) && !tags_left {
             self.finish_tags(window, cx);
         }
         cx.notify();
@@ -753,6 +754,10 @@ impl Launcher {
     /// still unsaved.
     fn settle(&mut self, card: Card, saved: Card) {
         self.saving = None;
+        if saved != Card::New && self.prompt(saved).is_none() {
+            // The search no longer finds it, so there is nothing to compare with.
+            return;
+        }
         let draft = self.drafts.remove(&card).unwrap_or_default();
         if let Some(draft) = draft.unsaved(self.prompt(saved), &Draft::default()) {
             self.drafts.insert(saved, draft);
