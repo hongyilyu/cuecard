@@ -1,3 +1,5 @@
+mod coming_back;
+mod replacement_window;
 mod tags;
 
 use std::sync::Mutex;
@@ -214,6 +216,21 @@ fn press(keys: &str, cx: &mut VisualTestContext) {
 fn press_without_waiting(key: &'static str, cx: &mut VisualTestContext) {
     let key = Keystroke::parse(key).unwrap();
     cx.update(|window, cx| window.dispatch_keystroke(key, cx));
+}
+
+/// A `click_count` of 2 is the second click of a double-click.
+fn click(position: gpui::Point<Pixels>, click_count: usize, cx: &mut VisualTestContext) {
+    cx.simulate_event(MouseDownEvent {
+        position,
+        click_count,
+        ..Default::default()
+    });
+    cx.simulate_event(MouseUpEvent {
+        position,
+        click_count,
+        ..Default::default()
+    });
+    cx.run_until_parked();
 }
 
 mod copy {
@@ -469,206 +486,6 @@ mod drafts {
     }
 }
 
-mod replacement_window {
-    use super::*;
-
-    #[gpui::test]
-    fn picks_up_where_the_old_one_was(cx: &mut TestAppContext) {
-        let card = Card::Saved(2);
-        let draft = Draft {
-            text: Some("Write a short message.".into()),
-            ..Default::default()
-        };
-        let session = Session {
-            query: "message".into(),
-            place: Some(Place {
-                card,
-                caret: Some((Field::Text, 8..8)),
-            }),
-            drafts: HashMap::from([(card, draft)]),
-            ..Default::default()
-        };
-        let (launcher, cx) = open_with(session, FakeLibrary::with(PROMPTS), cx);
-
-        cx.simulate_input("very ");
-
-        assert_eq!(labels(&launcher, cx), ["Commit"]);
-        assert_eq!(page(&launcher, cx).1, "Write a very short message.");
-    }
-
-    #[gpui::test]
-    fn picks_up_a_new_prompt_with_nothing_in_it(cx: &mut TestAppContext) {
-        let session = Session {
-            place: Some(Place {
-                card: Card::New,
-                caret: Some((Field::Text, 0..0)),
-            }),
-            ..Default::default()
-        };
-        let (launcher, cx) = open_with(session, FakeLibrary::with(PROMPTS), cx);
-
-        cx.simulate_input("Say hello.");
-
-        assert_eq!(page(&launcher, cx).1, "Say hello.");
-    }
-
-    #[gpui::test]
-    fn picks_up_in_the_title_and_the_tags_too(cx: &mut TestAppContext) {
-        for (field, end, expected) in [
-            (Field::Title, 6, ("Commits", "git ")),
-            (Field::Tags, 3, ("Commit", "gits ")),
-        ] {
-            let session = Session {
-                place: Some(Place {
-                    card: Card::Saved(2),
-                    caret: Some((field, end..end)),
-                }),
-                ..Default::default()
-            };
-            let library = FakeLibrary::tagged(["", "git", ""]);
-            let (launcher, cx) = open_with(session, library, cx);
-
-            cx.simulate_input("s");
-
-            let shown = (page(&launcher, cx).0, tags(&launcher, cx));
-            assert_eq!((&*shown.0, &*shown.1), expected);
-        }
-    }
-}
-
-mod coming_back {
-    use super::*;
-
-    /// Goes to another app, where something changes the library, and comes back.
-    fn meanwhile(cx: &mut VisualTestContext, change: impl FnOnce()) {
-        cx.update(|window, _| window.activate_window());
-        cx.run_until_parked();
-        cx.deactivate_window();
-        change();
-        cx.update(|window, _| window.activate_window());
-        cx.run_until_parked();
-    }
-
-    #[gpui::test]
-    fn keeps_a_prompt_the_search_no_longer_finds(cx: &mut TestAppContext) {
-        let library = FakeLibrary::with(PROMPTS);
-        let (_, cx) = open(library.clone(), cx);
-        cx.simulate_input("ommit");
-        press("primary-n", cx);
-        cx.simulate_input("Say hello.");
-        press("primary-s", cx);
-
-        meanwhile(cx, || {});
-        cx.simulate_input(" Politely.");
-        press("primary-s", cx);
-
-        assert_eq!(library.bodies()[1], "Write a commit message.");
-        assert_eq!(library.bodies()[3], "Say hello. Politely.");
-    }
-
-    #[gpui::test]
-    fn keeps_changes_to_a_prompt_deleted_elsewhere(cx: &mut TestAppContext) {
-        let library = FakeLibrary::with(PROMPTS);
-        library.edit(1, None, Some("git"), None).unwrap();
-        let (launcher, cx) = open(library.clone(), cx);
-        press("tab tab x", cx);
-
-        meanwhile(cx, || {
-            library.delete(1).unwrap();
-        });
-        press("y", cx);
-
-        assert_eq!(
-            page(&launcher, cx),
-            ("Review".into(), "xyFind bugs.".into())
-        );
-        assert_eq!(tags(&launcher, cx), "git ");
-        launcher.read_with(cx, |launcher, _| {
-            assert_eq!(launcher.selected, Some(Card::New));
-        });
-    }
-
-    #[gpui::test]
-    fn keeps_a_space_at_the_end_of_the_title(cx: &mut TestAppContext) {
-        let (launcher, cx) = open(FakeLibrary::with(PROMPTS), cx);
-        press("tab space", cx);
-
-        meanwhile(cx, || {});
-        cx.simulate_input("again");
-
-        assert_eq!(page(&launcher, cx).0, "Review again");
-    }
-
-    #[gpui::test]
-    fn keeps_the_end_of_a_tag_you_are_changing(cx: &mut TestAppContext) {
-        let (launcher, cx) = open(FakeLibrary::tagged(["git", "", ""]), cx);
-        press("primary-t backspace", cx);
-
-        meanwhile(cx, || {});
-        cx.simulate_input("hub");
-
-        assert_eq!(tags(&launcher, cx), "github");
-    }
-
-    #[gpui::test]
-    fn clears_a_failure_to_load_once_loading_works(cx: &mut TestAppContext) {
-        let library = FakeLibrary::with(PROMPTS);
-        *library.broken.lock().unwrap() = true;
-        let (launcher, cx) = open(library.clone(), cx);
-        assert!(failure(&launcher, cx).is_some());
-
-        meanwhile(cx, || *library.broken.lock().unwrap() = false);
-
-        assert_eq!(failure(&launcher, cx), None);
-        assert_eq!(labels(&launcher, cx).len(), 3);
-    }
-
-    #[gpui::test]
-    fn shows_changes_made_elsewhere(cx: &mut TestAppContext) {
-        let library = FakeLibrary::with(PROMPTS);
-        let (launcher, cx) = open(library.clone(), cx);
-        press("down", cx);
-
-        meanwhile(cx, || {
-            let (tags, text) = (Some("git"), Some("New text."));
-            library.edit(2, None, tags, text).unwrap();
-        });
-
-        assert_eq!(page(&launcher, cx), ("Commit".into(), "New text.".into()));
-        assert_eq!(tags(&launcher, cx), "git ");
-    }
-
-    #[gpui::test]
-    fn saves_only_your_changes(cx: &mut TestAppContext) {
-        let library = FakeLibrary::with(PROMPTS);
-        let (_, cx) = open(library.clone(), cx);
-        press("tab !", cx);
-
-        meanwhile(cx, || {
-            library.edit(1, None, None, Some("New text.")).unwrap();
-        });
-        press("primary-s", cx);
-
-        let saved = library.prompts.lock().unwrap()[0].clone();
-        assert_eq!(saved.title.as_deref(), Some("Review!"));
-        assert_eq!(saved.body, "New text.");
-    }
-
-    #[gpui::test]
-    fn leaves_your_draft_alone(cx: &mut TestAppContext) {
-        let library = FakeLibrary::with(PROMPTS);
-        let (launcher, cx) = open(library.clone(), cx);
-        press("tab tab x", cx);
-
-        meanwhile(cx, || {
-            library.edit(1, None, None, Some("New text.")).unwrap();
-        });
-        press("y", cx);
-
-        assert_eq!(page(&launcher, cx).1, "xyFind bugs.");
-    }
-}
-
 mod save {
     use super::*;
 
@@ -742,8 +559,17 @@ mod save {
         });
         press("primary-s", cx);
         cx.simulate_input("你好");
-
         assert_eq!(page(&launcher, cx).1, "Say 你好");
+
+        press("primary-s primary-t", cx);
+        cx.simulate_input("git ");
+        launcher.update_in(cx, |launcher, window, cx| {
+            launcher.tags.update(cx, |tags, cx| {
+                tags.replace_and_mark_text_in_range(None, "ni", None, window, cx);
+            });
+        });
+        press("primary-s", cx);
+        assert_eq!(tags(&launcher, cx), "git ni");
     }
 
     #[gpui::test]
@@ -760,6 +586,59 @@ mod save {
         assert!(has_drafts(&launcher, cx));
         press("primary-s", cx);
         assert_eq!(labels(&launcher, cx)[0], "Review");
+    }
+
+    #[gpui::test]
+    fn forgets_another_change_undone_meanwhile(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (launcher, cx) = open(library.clone(), cx);
+
+        press("primary-t", cx);
+        cx.simulate_input("git");
+        press("primary-f tab", cx);
+        library.edit(1, Some("New title"), None, None).unwrap();
+        cx.update(|window, cx| window.dispatch_action(Box::new(Save), cx));
+        press_without_waiting("!", cx);
+        press_without_waiting("backspace", cx);
+        cx.run_until_parked();
+
+        assert!(!has_drafts(&launcher, cx));
+        assert_eq!(page(&launcher, cx).0, "New title");
+    }
+
+    #[gpui::test]
+    fn leaves_no_draft_when_it_fails_and_the_change_was_undone(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(PROMPTS);
+        let (launcher, cx) = open(library.clone(), cx);
+
+        press("tab !", cx);
+        *library.broken.lock().unwrap() = true;
+        cx.update(|window, cx| window.dispatch_action(Box::new(Save), cx));
+        press_without_waiting("backspace", cx);
+        cx.run_until_parked();
+
+        assert!(failure(&launcher, cx).is_some());
+        assert!(!has_drafts(&launcher, cx));
+    }
+
+    #[gpui::test]
+    fn lets_go_of_what_the_search_no_longer_finds(cx: &mut TestAppContext) {
+        let library = FakeLibrary::with(&[(None, "one apple"), (None, "two apples")]);
+        let (launcher, cx) = open(library.clone(), cx);
+        cx.simulate_input("apple");
+        cx.run_until_parked();
+
+        press("tab tab primary-a", cx);
+        cx.simulate_input("one pear");
+        press("primary-s", cx);
+        assert_eq!(labels(&launcher, cx), ["one pear", "two apples"]);
+        launcher.update_in(cx, |launcher, window, cx| {
+            launcher.select_next(&SelectNext, window, cx);
+        });
+        cx.run_until_parked();
+
+        assert_eq!(labels(&launcher, cx), ["two apples"]);
+        assert_eq!(page(&launcher, cx).1, "two apples");
     }
 
     #[gpui::test]
@@ -886,16 +765,7 @@ mod cancel {
         let size = cx.update(|window, _| window.viewport_size());
         let position = gpui::point(gpui::px(300.), size.height - gpui::px(22.));
         for click_count in [1, 2] {
-            cx.simulate_event(MouseDownEvent {
-                position,
-                click_count,
-                ..Default::default()
-            });
-            cx.simulate_event(MouseUpEvent {
-                position,
-                click_count,
-                ..Default::default()
-            });
+            click(position, click_count, cx);
             assert_eq!(page(&launcher, cx).1, "xFind bugs.");
         }
     }

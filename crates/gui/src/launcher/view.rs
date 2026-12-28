@@ -146,13 +146,16 @@ impl Launcher {
             .gap(px(4.))
             .px(px(8.))
             .overflow_x_scroll()
-            .track_scroll(&self.filters)
+            .track_scroll(&self.filter_row)
             .children(self.filters().into_iter().map(|name| {
                 let name = SharedString::from(name);
                 let on = self.filter.as_deref() == Some(&*name);
                 pressable(ElementId::Name(name.clone()), name.clone())
                     .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                    .h(px(24.))
                     .flex_none()
+                    .flex()
+                    .items_center()
                     .rounded(px(6.))
                     .when(on, |tag| tag.bg(palette.selected))
                     .when(!on, |tag| {
@@ -160,11 +163,9 @@ impl Launcher {
                             .hover(|tag| tag.bg(palette.hover))
                     })
                     .child(tag_label(name.clone(), palette))
-                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                        if event.click_count() == 1 {
-                            let filter = (!on).then(|| name.to_string());
-                            this.set_filter(filter, window, cx);
-                        }
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let filter = (!on).then(|| name.to_string());
+                        this.set_filter(filter, window, cx);
                     }))
             }))
     }
@@ -188,7 +189,10 @@ impl Launcher {
                 snippet(&self.content(card).text, None),
             ),
         };
+        let tags = self.prompt(card).map(|prompt| prompt.tags.join(", "));
         let hint = [
+            tags.filter(|tags| !tags.is_empty())
+                .map(|tags| format!("Tagged {tags}")),
             edited.then(|| "Edited".to_owned()),
             copy_keys.as_ref().map(|keys| format!("{keys} copies it")),
         ];
@@ -245,13 +249,14 @@ impl Launcher {
                     ),
             )
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                if this.selected != Some(card) {
-                    this.pick(card, window, cx);
-                }
                 // So that the arrow keys and Enter go on from here.
                 this.search
                     .update(cx, |search, cx| search.focus(window, cx));
-                if event.click_count() == 2 {
+                if this.selected != Some(card) {
+                    // Also on the second click of a double-click: the first can make the
+                    // list move and put another prompt under the mouse.
+                    this.pick(card, window, cx);
+                } else if event.click_count() == 2 {
                     this.copy(&Copy, window, cx);
                 }
             }))

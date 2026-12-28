@@ -64,18 +64,19 @@ fn separates_tags(letter: char) -> bool {
     letter.is_whitespace() || letter == ','
 }
 
-/// Shows each tag as one piece, except a last one still being typed.
-pub fn tag_content(tags: &str) -> InputContent {
+/// Shows each tag as one piece, except the one the caret is in. That is still being
+/// typed.
+pub fn tag_content(tags: &str, caret: Option<usize>) -> InputContent {
     let mut content = InputContent::new(tags.to_owned());
     let mut start = 0;
     for word in tags.split_inclusive(separates_tags) {
         let tag = word.trim_end_matches(separates_tags);
-        if tag.len() < word.len()
-            && let Some(name) = tag_names(tag).pop()
-        {
+        let end = start + tag.len();
+        let typing = caret.is_some_and(|caret| start < caret && caret <= end);
+        if let Some(name) = tag_names(tag).pop().filter(|_| !typing) {
             let token = InlineToken::new(name.clone(), tag.to_owned()).with_label(name);
             // Text the field can't show as one piece stays as it is.
-            let with_token = content.clone().with_token(start..start + tag.len(), token);
+            let with_token = content.clone().with_token(start..end, token);
             content = with_token.unwrap_or(content);
         }
         start += word.len();

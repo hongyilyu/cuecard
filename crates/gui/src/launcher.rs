@@ -1,13 +1,13 @@
 //! The Cuecard window: find a prompt on the left, read or change it on the right.
 
 mod draft;
+mod filter;
 #[cfg(test)]
 mod tests;
 mod view;
 
 use std::{
-    cmp::Reverse,
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     iter, mem,
     ops::Range,
     sync::Arc,
@@ -15,9 +15,9 @@ use std::{
 };
 
 use gpui::{
-    Action, App, AppContext, Context, Entity, Focusable, KeyBinding, Pixels, Role, ScrollHandle,
-    ScrollStrategy, SharedString, Size, Subscription, Task, UniformListScrollHandle, Window,
-    actions,
+    Action, App, AppContext, Context, Entity, EntityInputHandler, Focusable, KeyBinding, Pixels,
+    Role, ScrollHandle, ScrollStrategy, SharedString, Size, Subscription, Task,
+    UniformListScrollHandle, Window, actions,
 };
 use gpui_base::input::{InputAccessibility, InputEvent, InputState, TextareaState};
 
@@ -194,6 +194,9 @@ pub struct Launcher {
     searching: Option<Task<()>>,
     /// What it finds shouldn't move the selection.
     stay: bool,
+    /// The search may no longer find what you saved since. It stays in the list until
+    /// you move on.
+    outdated: bool,
     /// What to copy, asked for before the search it was meant for had finished.
     copy_when_found: Option<Which>,
     /// The save, copy or deletion in progress. There is only ever one.
@@ -204,7 +207,7 @@ pub struct Launcher {
     behind: Option<Instant>,
     font: SharedString,
     list: UniformListScrollHandle,
-    filters: ScrollHandle,
+    filter_row: ScrollHandle,
     _subscriptions: [Subscription; 6],
 }
 
@@ -285,8 +288,8 @@ impl Launcher {
             text,
             tags,
             prompts: Vec::new(),
+            has_tags: session.filter.is_some(),
             filter: session.filter,
-            has_tags: false,
             selected: None,
             drafts: session.drafts,
             failure: None,
@@ -294,13 +297,14 @@ impl Launcher {
             confirming_delete: false,
             searching: None,
             stay: false,
+            outdated: false,
             copy_when_found: None,
             working: None,
             dismiss_when_done: false,
             behind: None,
             font: theme::font(cx),
             list: UniformListScrollHandle::new(),
-            filters: ScrollHandle::new(),
+            filter_row: ScrollHandle::new(),
             _subscriptions: subscriptions,
         };
         this.find(session.place, window, cx);
@@ -371,6 +375,7 @@ impl Launcher {
         });
         self.copy_when_found = None;
         self.stay = false;
+        self.outdated = false;
         self.searching = Some(cx.spawn_in(window, async move |this, cx| {
             let found = search.await;
             // Fails only when the window is gone.
@@ -392,7 +397,7 @@ impl Launcher {
         match found {
             Ok(prompts) => {
                 self.prompts = prompts;
-                self.update_has_tags(cx);
+                self.update_filters(cx);
                 if mem::take(&mut self.load_failed) {
                     self.failure = None;
                 }
@@ -432,97 +437,18 @@ impl Launcher {
             return;
         }
         if self.drafts.remove(&card).is_some() {
-            let draft = Draft {
-                title: Some(self.title.read(cx).value().to_string()),
-                text: Some(self.text.read(cx).value().to_string()),
-                tags: Some(self.tags.read(cx).value().to_string()),
-            };
-            self.drafts.insert(Card::New, draft);
+            self.drafts.insert(Card::New, self.shown(cx));
             self.selected = Some(Card::New);
         }
     }
 
-    fn passes_filter(&self, prompt: &Prompt) -> bool {
-        self.filter
-            .as_ref()
-            .is_none_or(|tag| prompt.tags.contains(tag))
-    }
-
-    fn best(&self) -> Option<Card> {
-        let mut prompts = self.prompts.iter();
-        let best = prompts.find(|prompt| self.passes_filter(prompt))?;
-        Some(Card::Saved(best.id))
-    }
-
-    /// The prompts in the list, top to bottom. The one you are on stays when you take
-    /// away the tag you filter by.
-    fn listed(&self) -> impl Iterator<Item = &Prompt> {
-        self.prompts.iter().filter(|prompt| {
-            self.passes_filter(prompt) || self.selected == Some(Card::Saved(prompt.id))
-        })
-    }
-
-    /// The tags to filter by: those of the prompts found, most common first.
-    fn filters(&self) -> Vec<String> {
-        let mut counts = BTreeMap::<&String, usize>::new();
-        for tag in self.prompts.iter().flat_map(|prompt| &prompt.tags) {
-            *counts.entry(tag).or_default() += 1;
+    /// Everything on the right as it is now.
+    fn shown(&self, cx: &App) -> Draft {
+        Draft {
+            title: Some(self.title.read(cx).value().to_string()),
+            text: Some(self.text.read(cx).value().to_string()),
+            tags: Some(self.tags.read(cx).value().to_string()),
         }
-        let mut filters: Vec<_> = counts.into_iter().collect();
-        filters.sort_by_key(|(_, count)| Reverse(*count));
-        let mut filters: Vec<_> = filters.into_iter().map(|(tag, _)| tag.clone()).collect();
-        // You have to see the one that is on to turn it off.
-        if let Some(tag) = self.filter.as_ref().filter(|tag| !filters.contains(tag)) {
-            filters.insert(0, tag.clone());
-        }
-        filters
-    }
-
-    fn update_has_tags(&mut self, cx: &App) {
-        let tagged = self.prompts.iter().any(|prompt| !prompt.tags.is_empty());
-        let searching = !self.search.read(cx).value().trim().is_empty();
-        self.has_tags = tagged || self.has_tags && searching;
-        if !self.has_tags {
-            self.filter = None;
-        }
-    }
-
-    fn set_filter(&mut self, tag: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        self.filter = tag;
-        self.failure = None;
-        let stays = match self.selected {
-            Some(Card::New) => true,
-            Some(card) => self.prompt(card).is_some_and(|it| self.passes_filter(it)),
-            None => false,
-        };
-        let card = if stays { self.selected } else { self.best() };
-        self.select(card, window, cx);
-        // So that the arrow keys and Enter go on from here.
-        self.search
-            .update(cx, |search, cx| search.focus(window, cx));
-    }
-
-    fn next_tag(&mut self, _: &NextTag, window: &mut Window, cx: &mut Context<Self>) {
-        self.step_filter(|place, places| (place + 1) % places, window, cx);
-    }
-
-    fn previous_tag(&mut self, _: &PreviousTag, window: &mut Window, cx: &mut Context<Self>) {
-        self.step_filter(|place, places| (place + places - 1) % places, window, cx);
-    }
-
-    fn step_filter(
-        &mut self,
-        step: impl FnOnce(usize, usize) -> usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // Between the last tag and the first there is no filter.
-        let mut places = vec![None];
-        places.extend(self.filters().into_iter().map(Some));
-        let place = places.iter().position(|tag| *tag == self.filter);
-        let place = step(place.unwrap_or_default(), places.len());
-        self.filters.scroll_to_item(place.saturating_sub(1));
-        self.set_filter(places.swap_remove(place), window, cx);
     }
 
     /// The rows of the list, top to bottom.
@@ -554,6 +480,7 @@ impl Launcher {
 
     fn select(&mut self, card: Option<Card>, window: &mut Window, cx: &mut Context<Self>) {
         self.confirming_delete = false;
+        let moves = self.selected != card;
         self.selected = card;
         // Setting a field's value this way isn't an edit: it sends no change and
         // starts a new undo history.
@@ -563,7 +490,7 @@ impl Launcher {
         self.text
             .update(cx, |field, cx| field.set_value(content.text, window, cx));
         self.tags.update(cx, |field, cx| {
-            field.set_value(tag_content(&content.tags), window, cx);
+            field.set_value(tag_content(&content.tags, None), window, cx);
         });
         if let Some(row) = self.selected_row() {
             self.list.scroll_to_item(row, ScrollStrategy::Nearest);
@@ -572,6 +499,10 @@ impl Launcher {
             // The fields on the right are gone, and keys go nowhere without a focus.
             self.search
                 .update(cx, |search, cx| search.focus(window, cx));
+        }
+        if moves && self.outdated {
+            self.find(card.map(|card| Place { card, caret: None }), window, cx);
+            self.stay = true;
         }
         cx.notify();
     }
@@ -593,7 +524,7 @@ impl Launcher {
         }
         if tag_names(&self.tags.read(cx).value()) != tag_names(&tags) {
             self.tags.update(cx, |field, cx| {
-                field.set_value(tag_content(&tags), window, cx)
+                field.set_value(tag_content(&tags, None), window, cx)
             });
         }
         cx.notify();
@@ -659,20 +590,16 @@ impl Launcher {
             Field::Title => draft.title = Some(self.title.read(cx).value().to_string()),
             Field::Text => draft.text = Some(self.text.read(cx).value().to_string()),
             Field::Tags => {
-                let tags = self.tags.read(cx).value();
-                // Fails only while an input method is composing a word.
-                let _ = self
-                    .tags
-                    .update(cx, |field, cx| field.set_tokens(tag_content(&tags), cx));
+                let tags = self.tags.update(cx, |field, cx| {
+                    let (tags, caret) = (field.value(), field.selected_range().end);
+                    // Fails only while an input method is composing a word.
+                    let _ = field.set_tokens(tag_content(&tags, Some(caret)), cx);
+                    tags
+                });
                 draft.tags = Some(tags.to_string());
             }
         }
-        // While a save runs, what is saved is about to change.
-        let draft = match self.working {
-            Some(_) => Some(draft),
-            None => draft.unsaved(self.prompt(card)),
-        };
-        if let Some(draft) = draft {
+        if let Some(draft) = draft.unsaved(self.prompt(card)) {
             self.drafts.insert(card, draft);
         }
         self.failure = None;
@@ -720,7 +647,25 @@ impl Launcher {
     }
 
     fn save(&mut self, _: &Save, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing().is_none() {
+            // Perhaps you took a tag apart and put it back together.
+            self.show_saved_tags(window, cx);
+        }
         self.save_then(|_, _, _, _| {}, window, cx);
+    }
+
+    /// Shows each tag as one piece, the way they are saved unless you have changed them.
+    fn show_saved_tags(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(card) = self.selected else {
+            return;
+        };
+        let tags = self.content(card).tags;
+        self.tags.update(cx, |field, cx| {
+            let composing = field.marked_text_range(window, cx).is_some();
+            if !composing && field.content() != tag_content(&tags, None) {
+                field.replace_all(tags, window, cx);
+            }
+        });
     }
 
     fn save_then(
@@ -732,7 +677,8 @@ impl Launcher {
         let Some(card) = self.editing().filter(|card| self.has_text(*card)) else {
             return;
         };
-        let Draft { title, text, tags } = self.drafts[&card].clone();
+        let sent = self.drafts[&card].clone();
+        let Draft { title, text, tags } = sent.clone();
         self.work(
             move |library| match card {
                 Card::New => library.add(
@@ -746,7 +692,7 @@ impl Launcher {
             },
             move |this, saved, window, cx| match saved {
                 Ok(prompt) => {
-                    this.saved(card, prompt.clone(), window, cx);
+                    this.saved(card, sent, prompt.clone(), window, cx);
                     then(this, prompt, window, cx);
                 }
                 Err(error) => this.fail("Couldn't save", &error, cx),
@@ -756,13 +702,27 @@ impl Launcher {
         );
     }
 
-    fn saved(&mut self, card: Card, prompt: Prompt, window: &mut Window, cx: &mut Context<Self>) {
+    fn saved(
+        &mut self,
+        card: Card,
+        sent: Draft,
+        prompt: Prompt,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let saved = Card::Saved(prompt.id);
-        let draft = self.drafts.remove(&card).unwrap_or_default();
         let changed_elsewhere = self.prompt(card).is_some_and(|old| {
-            draft.title.is_none() && old.title != prompt.title
-                || draft.text.is_none() && old.body != prompt.body
+            sent.title.is_none() && old.title != prompt.title
+                || sent.text.is_none() && old.body != prompt.body
         });
+        let mut draft = self.drafts.remove(&card).unwrap_or_default();
+        if self.selected == Some(card) {
+            // Undoing what was being saved left no draft then, but it is a change now.
+            let shown = self.shown(cx);
+            draft.title = draft.title.or(sent.title.and(shown.title));
+            draft.text = draft.text.or(sent.text.and(shown.text));
+            draft.tags = draft.tags.or(sent.tags.and(shown.tags));
+        }
         // Anything typed while saving is still unsaved.
         if let Some(draft) = draft.unsaved(Some(&prompt)) {
             self.drafts.insert(saved, draft);
@@ -782,16 +742,12 @@ impl Launcher {
         if let Some(row) = self.selected_row() {
             self.list.scroll_to_item(row, ScrollStrategy::Nearest);
         }
-        self.update_has_tags(cx);
+        self.outdated = !self.search.read(cx).value().trim().is_empty();
+        self.update_filters(cx);
         if changed_elsewhere {
             self.refresh(window, cx);
         }
-        // Shows the tags the way they were saved.
-        let tags = self.selected.map(|card| self.content(card).tags);
-        if let Some(tags) = tags.filter(|tags| self.tags.read(cx).value() != *tags) {
-            self.tags
-                .update(cx, |field, cx| field.replace_all(tags, window, cx));
-        }
+        self.show_saved_tags(window, cx);
         cx.notify();
     }
 
@@ -877,7 +833,7 @@ impl Launcher {
         let was_selected = self.selected == Some(card);
         self.drafts.remove(&card);
         self.prompts.retain(|prompt| Card::Saved(prompt.id) != card);
-        self.update_has_tags(cx);
+        self.update_filters(cx);
         if was_selected {
             self.selected = None;
             let cards = self.cards();

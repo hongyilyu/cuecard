@@ -61,6 +61,24 @@ fn turn_into_one_piece_once_finished(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn are_shown_as_they_are_saved(cx: &mut TestAppContext) {
+    let library = FakeLibrary::tagged(["git review", "", ""]);
+    let (launcher, cx) = open(library.clone(), cx);
+
+    press("primary-t left left backspace", cx);
+    assert_eq!(tags(&launcher, cx), "gitreview ");
+    assert_eq!(pieces(&launcher, cx), [""; 0]);
+    press("enter", cx);
+    assert_eq!(library.prompts.lock().unwrap()[0].tags, ["gitreview"]);
+    assert_eq!(pieces(&launcher, cx), ["gitreview"]);
+
+    press("backspace", cx);
+    assert_eq!(pieces(&launcher, cx), [""; 0]);
+    press("enter", cx);
+    assert_eq!(pieces(&launcher, cx), ["gitreview"]);
+}
+
+#[gpui::test]
 fn can_be_added_right_after_writing_a_new_prompt(cx: &mut TestAppContext) {
     let library = FakeLibrary::with(PROMPTS);
     let (launcher, cx) = open(library.clone(), cx);
@@ -127,6 +145,54 @@ fn filter_the_list_until_clicked_again(cx: &mut TestAppContext) {
     cx.simulate_click(first_tag, Default::default());
     press("down enter", cx);
     assert_eq!(library.copied(), [(3, "Explain this error.".into())]);
+}
+
+#[gpui::test]
+fn take_a_quick_second_click_as_one_too(cx: &mut TestAppContext) {
+    let (launcher, cx) = open(FakeLibrary::tagged(["git", "", ""]), cx);
+
+    click(gpui::point(gpui::px(20.), gpui::px(46. + 11.)), 1, cx);
+    assert_eq!(filters(&launcher, cx), "[git]");
+    click(gpui::point(gpui::px(20.), gpui::px(46. + 11.)), 2, cx);
+
+    assert_eq!(filters(&launcher, cx), "git");
+}
+
+#[gpui::test]
+fn never_make_a_double_click_copy_another_prompt(cx: &mut TestAppContext) {
+    let library = FakeLibrary::tagged(["git", "git", "git"]);
+    let (_, cx) = open(library.clone(), cx);
+    press("ctrl-tab primary-t primary-a backspace enter", cx);
+
+    // The first prompt leaves the list, and the third moves under the mouse.
+    let second_row = gpui::point(gpui::px(100.), gpui::px(76. + 75.));
+    click(second_row, 1, cx);
+    click(second_row, 2, cx);
+    assert_eq!(library.copied(), []);
+
+    let first_row = gpui::point(gpui::px(100.), gpui::px(76. + 25.));
+    click(first_row, 1, cx);
+    click(first_row, 2, cx);
+    assert_eq!(library.copied(), [(2, "Write a commit message.".into())]);
+}
+
+#[gpui::test]
+fn leave_your_place_alone_when_chosen(cx: &mut TestAppContext) {
+    let (launcher, cx) = open(FakeLibrary::tagged(["git", "", ""]), cx);
+
+    press("tab tab x ctrl-tab tab tab primary-z", cx);
+
+    assert_eq!(filters(&launcher, cx), "[git]");
+    assert_eq!(page(&launcher, cx).1, "Find bugs.");
+}
+
+#[gpui::test]
+fn change_nothing_about_the_keys_when_there_are_none(cx: &mut TestAppContext) {
+    let (launcher, cx) = open(FakeLibrary::with(PROMPTS), cx);
+
+    press("tab tab ctrl-tab x", cx);
+
+    assert_eq!(page(&launcher, cx).1, "xFind bugs.");
 }
 
 #[gpui::test]
