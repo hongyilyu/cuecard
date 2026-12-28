@@ -37,10 +37,10 @@ in the Dock when you close the window, so the next time is quicker.
 
 ### Linux
 
-Install both programs with `cargo install --path crates/cli --locked` and
-`cargo install --path crates/gui --locked`. Then add a keyboard shortcut that
-runs `cuecard-gui` in your desktop's settings. If it can't find the command, use
-the full path, `~/.cargo/bin/cuecard-gui`.
+Run `scripts/install-linux.sh`. It installs both programs and adds Cuecard to your
+app menu. Then add a keyboard shortcut that runs `cuecard-gui` in your desktop's
+settings. If it can't find the command, use the full path,
+`~/.cargo/bin/cuecard-gui`.
 
 - **GNOME** — Settings, Keyboard, View and Customize Shortcuts, Custom Shortcuts
 - **KDE Plasma** — System Settings, Keyboard, Shortcuts, Add New, Command
