@@ -12,6 +12,8 @@ prompt in a few keystrokes, adapt it for the task at hand, and copy it.
   and an optional title. When the title is empty, the first non-blank
   line of the prompt serves as its label.
 - A prompt can have tags. Each is one lowercase word.
+- A prompt can leave parts open, each with a name and a list of choices. One of the
+  choices is the default.
 
 ### Search and ranking
 
@@ -35,9 +37,13 @@ prompt in a few keystrokes, adapt it for the task at hand, and copy it.
   copy a prompt, or dismiss the window. The first nine prompts each show a
   number key that copies them.
 
+- Above the text you pick what goes into the parts a prompt leaves open, and change
+  what there is to pick from. The text shows what you picked.
+
 ### Drafts and clipboard
 
-Edits stay in memory until you save or cancel them. To use changed text once
+Edits stay in memory until you save or cancel them. What you pick is not an edit. It
+goes into the copy, not into the saved prompt. To use changed text once
 without saving it, select it all and copy it as in any other app.
 
 | Action | Result |
@@ -84,8 +90,8 @@ suggest additions.
 ### Other planned features
 
 - **Pinning** — Keep selected prompts within reach regardless of copy count.
-- **Choices** — Pick the parts a prompt leaves open in the desktop app and in
-  Raycast. The command can already save them and fill them in.
+- **Choices in Raycast** — Pick the parts a prompt leaves open there too. For now it
+  copies the defaults.
 - **Sync** — Synchronize prompt libraries across devices.
 
 ## Future considerations

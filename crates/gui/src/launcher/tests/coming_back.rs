@@ -30,7 +30,7 @@ fn keeps_a_prompt_the_search_no_longer_finds(cx: &mut TestAppContext) {
 #[gpui::test]
 fn keeps_changes_to_a_prompt_deleted_elsewhere(cx: &mut TestAppContext) {
     let library = FakeLibrary::with(PROMPTS);
-    library.edit(1, None, Some("git"), None).unwrap();
+    library.edit_elsewhere(1, None, Some("git"), None).unwrap();
     let (launcher, cx) = open(library.clone(), cx);
     press("tab tab x", cx);
 
@@ -92,7 +92,7 @@ fn shows_changes_made_elsewhere(cx: &mut TestAppContext) {
 
     meanwhile(cx, || {
         let (tags, text) = (Some("git"), Some("New text."));
-        library.edit(2, None, tags, text).unwrap();
+        library.edit_elsewhere(2, None, tags, text).unwrap();
     });
 
     assert_eq!(page(&launcher, cx), ("Commit".into(), "New text.".into()));
@@ -106,7 +106,9 @@ fn saves_only_your_changes(cx: &mut TestAppContext) {
     press("tab !", cx);
 
     meanwhile(cx, || {
-        library.edit(1, None, None, Some("New text.")).unwrap();
+        library
+            .edit_elsewhere(1, None, None, Some("New text."))
+            .unwrap();
     });
     press("primary-s", cx);
 
@@ -122,7 +124,9 @@ fn leaves_your_draft_alone(cx: &mut TestAppContext) {
     press("tab tab x", cx);
 
     meanwhile(cx, || {
-        library.edit(1, None, None, Some("New text.")).unwrap();
+        library
+            .edit_elsewhere(1, None, None, Some("New text."))
+            .unwrap();
     });
     press("y", cx);
 

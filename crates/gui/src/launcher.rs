@@ -1,7 +1,9 @@
 //! The Cuecard window: find a prompt on the left, read or change it on the right.
 
+mod choices;
 mod draft;
 mod filter;
+mod section;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -21,9 +23,13 @@ use gpui::{
 };
 use gpui_base::input::{InputAccessibility, InputEvent, InputState, TextareaState};
 
-use self::draft::{Content, Draft, separates_tags, tag_content, tag_names};
+use self::{
+    choices::{Picks, fill},
+    draft::{Content, separates_tags, tag_content, tag_names},
+    section::Section,
+};
 use crate::{
-    cli::{Error, Library, Prompt},
+    cli::{Draft, Error, Library, Prompt},
     theme,
 };
 
@@ -45,6 +51,8 @@ actions!(
         EditTitle,
         EditText,
         EditTags,
+        PreviousValue,
+        NextValue,
     ]
 );
 
@@ -104,11 +112,14 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", EditTitle, Some("Search > Input")),
         KeyBinding::new("enter", EditText, Some("Title > Input")),
         KeyBinding::new("down", EditText, Some("Title > Input")),
-        KeyBinding::new("tab", EditText, Some("Title > Input")),
+        KeyBinding::new("tab", NextValue, Some("Title > Input")),
         KeyBinding::new("shift-tab", EditSearch, Some("Title > Input")),
         KeyBinding::new("enter", Save, Some("Tags > Input")),
         KeyBinding::new("tab", EditSearch, Some("Tags > Input")),
         KeyBinding::new("shift-tab", EditText, Some("Tags > Input")),
+        KeyBinding::new("enter", Copy, Some("Picking > Input")),
+        KeyBinding::new("tab", NextValue, Some("Choices > Input")),
+        KeyBinding::new("shift-tab", PreviousValue, Some("Choices > Input")),
         // Last, so that it wins over what Enter does in a field.
         KeyBinding::new("enter", ConfirmDelete, Some("Confirming > Input")),
         #[cfg(target_os = "linux")]
@@ -153,6 +164,7 @@ pub struct Session {
     filter: Option<String>,
     place: Option<Place>,
     drafts: HashMap<Card, Draft>,
+    picks: HashMap<Card, Picks>,
 }
 
 /// Where you were in the previous window.
@@ -175,6 +187,7 @@ pub struct Launcher {
     title: Entity<InputState>,
     text: Entity<TextareaState>,
     tags: Entity<InputState>,
+    section: Section,
     /// What the latest search found, best first.
     prompts: Vec<Prompt>,
     /// The tag that listed prompts must have.
@@ -186,6 +199,8 @@ pub struct Launcher {
     selected: Option<Card>,
     /// Changes that aren't saved. They last until the window closes.
     drafts: HashMap<Card, Draft>,
+    /// The words you picked for copying. They last as long, but aren't changes.
+    picks: HashMap<Card, Picks>,
     failure: Option<String>,
     /// That was loading the prompts, so it is over once they load.
     load_failed: bool,
@@ -254,6 +269,10 @@ impl Launcher {
                 this.edited(Field::Title, event, cx);
             }),
             cx.subscribe(&text, |this, _, event, cx| {
+                if matches!(event, InputEvent::Focus) {
+                    this.section.caret_placed = true;
+                    cx.notify();
+                }
                 this.edited(Field::Text, event, cx);
             }),
             cx.subscribe_in(&tags, window, |this, tags, event, window, cx| {
@@ -290,11 +309,13 @@ impl Launcher {
             title,
             text,
             tags,
+            section: Section::default(),
             prompts: Vec::new(),
             has_tags: session.filter.is_some(),
             filter: session.filter,
             selected: None,
             drafts: session.drafts,
+            picks: session.picks,
             failure: None,
             load_failed: false,
             confirming_delete: false,
@@ -353,6 +374,7 @@ impl Launcher {
                 filter: self.filter.take(),
                 place: self.selected.map(|card| Place { card, caret }),
                 drafts: mem::take(&mut self.drafts),
+                picks: mem::take(&mut self.picks),
             });
         }
         window.activate_window();
@@ -443,8 +465,10 @@ impl Launcher {
                 title: Some(self.title.read(cx).value().to_string()),
                 text: Some(self.text.read(cx).value().to_string()),
                 tags: Some(self.tags.read(cx).value().to_string()),
+                choices: Some(self.section.choices.clone()),
             };
             self.drafts.insert(Card::New, draft);
+            self.move_picks(card, Card::New);
             self.selected = Some(Card::New);
         }
     }
@@ -465,7 +489,7 @@ impl Launcher {
         }
     }
 
-    /// The card's title, text and tags as you last left them.
+    /// What the card holds, as you last left it.
     fn content(&self, card: Card) -> Content {
         let saved = self.prompt(card).map(Content::from).unwrap_or_default();
         let draft = self.drafts.get(&card).cloned().unwrap_or_default();
@@ -478,6 +502,7 @@ impl Launcher {
             title: draft.title.unwrap_or(saved.title),
             text: draft.text.unwrap_or(saved.text),
             tags,
+            choices: draft.choices.unwrap_or(saved.choices),
         }
     }
 
@@ -491,6 +516,7 @@ impl Launcher {
             .update(cx, |field, cx| field.set_value(content.title, window, cx));
         self.text
             .update(cx, |field, cx| field.set_value(content.text, window, cx));
+        self.show_choices(content.choices, window, cx);
         self.tags.update(cx, |field, cx| {
             field.set_value(tag_content(&content.tags, None), window, cx);
         });
@@ -508,7 +534,12 @@ impl Launcher {
         let Some(card) = self.selected else {
             return;
         };
-        let Content { title, text, tags } = self.content(card);
+        let Content {
+            title,
+            text,
+            tags,
+            choices,
+        } = self.content(card);
         // A space at the end is dropped on saving, but you may be about to go on.
         if self.title.read(cx).value().trim() != title.trim() {
             self.title
@@ -517,6 +548,10 @@ impl Launcher {
         if self.text.read(cx).value() != text {
             self.text
                 .update(cx, |field, cx| field.set_value(text, window, cx));
+            self.show_picks(cx);
+        }
+        if self.section.choices != choices {
+            self.show_choices(choices, window, cx);
         }
         if tag_names(&self.tags.read(cx).value()) != tag_names(&tags) {
             self.tags.update(cx, |field, cx| {
@@ -586,23 +621,37 @@ impl Launcher {
     }
 
     fn edited(&mut self, field: Field, event: &InputEvent, cx: &mut Context<Self>) {
-        let (InputEvent::Change, Some(card)) = (event, self.selected) else {
+        let InputEvent::Change = event else {
             return;
         };
-        let mut draft = self.drafts.remove(&card).unwrap_or_default();
         match field {
-            Field::Title => draft.title = Some(self.title.read(cx).value().to_string()),
-            Field::Text => draft.text = Some(self.text.read(cx).value().to_string()),
+            Field::Title => {
+                let title = self.title.read(cx).value().to_string();
+                self.change(|draft| draft.title = Some(title), cx);
+            }
+            Field::Text => {
+                self.show_picks(cx);
+                let text = self.text.read(cx).value().to_string();
+                self.change(|draft| draft.text = Some(text), cx);
+            }
             Field::Tags => {
                 let tags = self.tags.update(cx, |field, cx| {
                     let (tags, selection) = (field.value(), field.selected_range());
                     // Fails only while an input method is composing a word.
                     let _ = field.set_tokens(tag_content(&tags, Some(selection)), cx);
-                    tags
+                    tags.to_string()
                 });
-                draft.tags = Some(tags.to_string());
+                self.change(|draft| draft.tags = Some(tags), cx);
             }
         }
+    }
+
+    fn change(&mut self, change: impl FnOnce(&mut Draft), cx: &mut Context<Self>) {
+        let Some(card) = self.selected else {
+            return;
+        };
+        let mut draft = self.drafts.remove(&card).unwrap_or_default();
+        change(&mut draft);
         let saving = self.saving.clone().filter(|(saving, _)| *saving == card);
         let saving = saving.map(|(_, sent)| sent).unwrap_or_default();
         if let Some(draft) = draft.unsaved(self.prompt(card), &saving) {
@@ -681,18 +730,12 @@ impl Launcher {
             return;
         };
         let sent = self.drafts[&card].clone();
-        let Draft { title, text, tags } = sent.clone();
+        let draft = sent.clone();
         self.saving = Some((card, sent.clone()));
         self.work(
             move |library| match card {
-                Card::New => library.add(
-                    &title.unwrap_or_default(),
-                    &tags.unwrap_or_default(),
-                    &text.unwrap_or_default(),
-                ),
-                Card::Saved(id) => {
-                    library.edit(id, title.as_deref(), tags.as_deref(), text.as_deref())
-                }
+                Card::New => library.add(&draft),
+                Card::Saved(id) => library.edit(id, &draft),
             },
             move |this, saved, window, cx| match saved {
                 Ok(prompt) => {
@@ -722,10 +765,12 @@ impl Launcher {
             sent.title.is_none() && old.title != prompt.title
                 || sent.text.is_none() && old.body != prompt.body
                 || sent.tags.is_none() && old.tags != prompt.tags
+                || sent.choices.is_none() && old.choices != prompt.choices
         });
         if self.selected == Some(card) {
             self.selected = Some(saved);
         }
+        self.move_picks(card, saved);
         match self.prompts.iter_mut().find(|other| other.id == prompt.id) {
             Some(old) => *old = prompt,
             None => {
@@ -764,6 +809,9 @@ impl Launcher {
             self.copy_when_found = Some(Which::Selected);
             return;
         }
+        if self.ask_for_missing(window, cx) {
+            return;
+        }
         if self.editing().is_some() {
             self.save_then(Self::copy_saved, window, cx);
         } else if let Some(prompt) = self.selected.and_then(|card| self.prompt(card)) {
@@ -772,8 +820,14 @@ impl Launcher {
     }
 
     fn copy_saved(&mut self, prompt: Prompt, window: &mut Window, cx: &mut Context<Self>) {
+        let picks = self.picks.get(&Card::Saved(prompt.id));
+        let text = fill(
+            &prompt.body,
+            &prompt.choices,
+            picks.unwrap_or(&Picks::new()),
+        );
         self.work(
-            move |library| library.copy(prompt.id, &prompt.body),
+            move |library| library.copy(prompt.id, &text),
             |this, copied, window, cx| match copied {
                 Ok(_) => this.dismiss(&Dismiss, window, cx),
                 Err(error) => this.fail("Couldn't copy", &error, cx),
@@ -839,6 +893,7 @@ impl Launcher {
         let row = self.cards().iter().position(|other| *other == card);
         let was_selected = self.selected == Some(card);
         self.drafts.remove(&card);
+        self.picks.remove(&card);
         self.prompts.retain(|prompt| Card::Saved(prompt.id) != card);
         self.update_filters(cx);
         if was_selected {
@@ -926,6 +981,6 @@ impl Launcher {
 }
 
 /// Without this, screen readers wouldn't know the field is there.
-fn accessibility(role: Role, label: &'static str) -> InputAccessibility {
+fn accessibility(role: Role, label: impl Into<SharedString>) -> InputAccessibility {
     InputAccessibility::new(Some(role)).with_label(Some(label.into()))
 }

@@ -1,0 +1,578 @@
+//! How the section and the text below it look.
+
+use std::iter;
+
+use gpui::{
+    App, Bounds, ClickEvent, Context, Div, ElementId, Focusable, FontWeight, IntoElement, Pixels,
+    Role, SharedString, Stateful, TextRun, Transformation, Window, canvas, div, fill, font,
+    percentage, prelude::*, px, size, svg, transparent_black,
+};
+use gpui_base::input::{self, InlineTokenClickEvent, Input, Textarea};
+
+use super::{Entry, Launcher, Row};
+use crate::{
+    cli::Choice,
+    launcher::{
+        choices::Picks,
+        view::{icon_button, pressable, style_field, tooltip},
+    },
+    theme::{CHEVRON, CHOICES, CROSS, INSERT, PIN, Palette},
+};
+
+/// The widest that the names on the left can get.
+const NAMES: Pixels = px(110.);
+
+type Button = Stateful<Div>;
+
+impl Launcher {
+    /// A prompt without choices has no section, so the first one starts elsewhere.
+    pub(in crate::launcher) fn can_start_choices(&self) -> bool {
+        self.selected.is_some() && !self.has_section()
+    }
+
+    fn has_section(&self) -> bool {
+        !self.section.choices.is_empty() || self.section.rows.is_some()
+    }
+
+    pub(in crate::launcher) fn render_start_choices(
+        &self,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        icon_button(
+            "choices",
+            "Turn the selected words into a choice",
+            CHOICES,
+            palette,
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.new_value(window, cx)))
+    }
+
+    pub(in crate::launcher) fn render_section(
+        &self,
+        palette: Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if !self.has_section() {
+            return None;
+        }
+        for entry in self.section.entries() {
+            style_field(&entry.input, palette, cx);
+        }
+        let used = self.used(cx);
+        let picks = self.picks_here();
+        let folded = Self::folded(cx);
+        let section = div()
+            .key_context(match self.section.rows {
+                Some(_) => "Choices",
+                None => "Choices Picking",
+            })
+            .flex_none()
+            .mx(px(26.))
+            .mb(px(8.))
+            .border_t_1()
+            .border_b_1()
+            .border_color(palette.line)
+            .child(self.render_head(&used, &picks, palette, cx));
+        if folded {
+            return Some(section);
+        }
+        let rows = div()
+            .id("choice-rows")
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .pt(px(5.))
+            .pb(px(8.))
+            .max_h(px(200.))
+            .overflow_y_scroll()
+            .track_scroll(&self.section.scroll);
+        let shown: Vec<_> = iter::zip(0.., &self.section.choices)
+            .filter(|(at, _)| self.section.rows.is_some() || used[*at])
+            .collect();
+        let widest = shown
+            .iter()
+            .map(|(_, it)| self.name_width(&it.name, window));
+        let names = widest.fold(px(0.), Pixels::max).min(NAMES);
+        let rows = rows.children(shown.into_iter().map(|(at, choice)| {
+            match &self.section.rows {
+                Some(rows) => {
+                    // Its own edge, and room for the caret.
+                    let names = names + px(26.);
+                    self.render_row(at, &rows[at], used[at], names, palette, cx)
+                }
+                None => self.render_choice(choice, &picks, names, palette, window, cx),
+            }
+        }));
+        Some(section.child(rows))
+    }
+
+    /// The line you fold the section with. Folded, it says what is picked.
+    fn render_head(
+        &self,
+        used: &[bool],
+        picks: &Picks,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let folded = Self::folded(cx);
+        let changing = self.section.rows.is_some();
+        let title = if folded {
+            let used = self.section.choices.iter().zip(used);
+            let picked = used.filter(|(_, used)| **used).map(|(choice, _)| {
+                let picked = choice.picked(picks).map(str::to_owned);
+                picked.unwrap_or_else(|| format!("{}?", choice.name))
+            });
+            picked.collect::<Vec<_>>().join("  ·  ")
+        } else {
+            String::new()
+        };
+        let title = if title.is_empty() {
+            "Choices".to_owned()
+        } else {
+            title
+        };
+        let turn = Transformation::rotate(percentage(if folded { 0. } else { 0.25 }));
+        let small = |id: &'static str, label: &'static str| {
+            pressable(id, label)
+                .h(px(24.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .px(px(8.))
+                .rounded(px(6.))
+                .text_size(px(12.))
+                .text_color(palette.secondary)
+                .hover(|button| button.bg(palette.hover).text_color(palette.text))
+                .child(label)
+        };
+        div()
+            .h(px(32.))
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .child(
+                pressable("fold", "Choices")
+                    .aria_expanded(!folded)
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(24.))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .text_color(palette.secondary)
+                    .hover(|button| button.text_color(palette.text))
+                    .child(
+                        svg()
+                            .path(CHEVRON)
+                            .size(px(12.))
+                            .flex_none()
+                            .text_color(palette.secondary)
+                            .with_transformation(turn),
+                    )
+                    .child(div().min_w_0().truncate().child(title))
+                    .on_click(cx.listener(|this, _, _, cx| match Self::folded(cx) {
+                        true => this.unfold(cx),
+                        false => this.fold(cx),
+                    })),
+            )
+            .when(changing, |head| {
+                head.child(
+                    small("new-value", "New value")
+                        .tooltip(tooltip(
+                            "Select words in the text first to use them as its first choice",
+                            palette,
+                        ))
+                        .on_click(cx.listener(|this, _, window, cx| this.new_value(window, cx))),
+                )
+            })
+            .child(match changing {
+                true => small("done", "Done")
+                    .on_click(cx.listener(|this, _, window, cx| this.stop_changing(window, cx))),
+                false => small("change-choices", "Edit choices")
+                    .on_click(cx.listener(|this, _, window, cx| this.start_changing(window, cx))),
+            })
+    }
+
+    fn name_width(&self, name: &str, window: &Window) -> Pixels {
+        let run = TextRun {
+            len: name.len(),
+            font: font(self.font.clone()),
+            color: Default::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let text = window.text_system();
+        let line = text.shape_line(name.to_owned().into(), px(13.), &[run], None);
+        line.width.ceil()
+    }
+
+    /// A choice with what there is to pick from.
+    fn render_choice(
+        &self,
+        choice: &Choice,
+        picks: &Picks,
+        names: Pixels,
+        palette: Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let name = SharedString::from(choice.name.clone());
+        let picked = choice.picked(picks);
+        let other = self.section.others.get(&choice.name);
+        div()
+            .flex()
+            .items_start()
+            .gap(px(12.))
+            .rounded(px(6.))
+            .when(self.is_selected_in_text(&choice.name, window, cx), |row| {
+                row.bg(palette.hover)
+            })
+            .child(
+                div()
+                    .w(names)
+                    .flex_none()
+                    .truncate()
+                    .line_height(px(24.))
+                    .text_color(palette.secondary)
+                    .child(name.clone()),
+            )
+            .child(
+                div()
+                    .id(ElementId::Name(format!("options-{name}").into()))
+                    .role(Role::Group)
+                    .aria_label(name.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .gap_x(px(7.))
+                    .gap_y(px(4.))
+                    .children(choice.options.iter().map(|option| {
+                        let on = picked == Some(option);
+                        self.render_option(choice, option, on, palette, cx)
+                    }))
+                    .child(match other {
+                        Some(other) => {
+                            let used = !other.words.is_empty();
+                            field(other, px(150.), px(8.), palette, cx)
+                                .when(used, |field| field.bg(palette.highlight))
+                                .into_any_element()
+                        }
+                        None => {
+                            let choice = choice.clone();
+                            let id = ElementId::Name(format!("other-{name}").into());
+                            option_button(id, "Other…".into(), false, palette)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.write_other(&choice, window, cx);
+                                }))
+                                .into_any_element()
+                        }
+                    }),
+            )
+    }
+
+    /// One option, with the pin that makes it the default at its top left.
+    fn render_option(
+        &self,
+        choice: &Choice,
+        option: &str,
+        on: bool,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let default = choice.default.as_deref() == Some(option);
+        let id = |what: &str| format!("{what}-{}-{option}", choice.name).into();
+        let group: SharedString = id("pill");
+        let on_click = |act: fn(&mut Self, &str, &str, &mut Window, &mut Context<Self>)| {
+            let (name, option) = (choice.name.clone(), option.to_owned());
+            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                act(this, &name, &option, window, cx);
+            })
+        };
+        let words = SharedString::from(option.to_owned());
+        let pick = option_button(ElementId::Name(id("option")), words.clone(), on, palette)
+            .aria_toggled(on.into())
+            // Words that may not fit.
+            .when(words.chars().count() > 40, |pick| {
+                pick.tooltip(tooltip(words, palette))
+            })
+            .on_click(on_click(Self::pick_option));
+        let (hint, color) = match default {
+            true => ("Picked when you open this prompt", palette.amber),
+            false => ("Pick this when you open this prompt", palette.faint),
+        };
+        let pin = pressable(ElementId::Name(id("pin")), format!("Start with {option}"))
+            .aria_toggled(default.into())
+            .absolute()
+            .top(px(-5.))
+            .left(px(-6.))
+            .size(px(15.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(!default, |pin| {
+                pin.opacity(0.)
+                    .group_hover(group.clone(), |pin| pin.opacity(1.))
+            })
+            .child(svg().path(PIN).size(px(11.)).flex_none().text_color(color))
+            .tooltip(tooltip(hint, palette))
+            .on_click(on_click(Self::pin));
+        div()
+            .group(group)
+            .relative()
+            .max_w_full()
+            .child(pick)
+            .when(choice.options.len() > 1, |pill| pill.child(pin))
+    }
+
+    /// A choice with fields to change its name and options in.
+    fn render_row(
+        &self,
+        at: usize,
+        row: &Row,
+        used: bool,
+        names: Pixels,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let name = &self.section.choices[at].name;
+        let accepted = row.name.words == *name || row.name.input.read(cx).value().trim() == name;
+        let place = match self.section.caret_placed {
+            true => "Insert at cursor",
+            false => "Insert at end",
+        };
+        let insert = if used {
+            icon_button(("insert", at), place, INSERT, palette).size(px(24.))
+        } else {
+            option_button(("insert", at), place.into(), false, palette)
+                .border_1()
+                .border_color(palette.amber)
+                .text_color(palette.text)
+        };
+        let insert = insert.on_click(cx.listener(move |this, _, window, cx| {
+            this.insert(at, window, cx);
+        }));
+        let (missing, again) = if used {
+            (None, Some(insert))
+        } else {
+            (Some(insert), None)
+        };
+        div()
+            .flex()
+            .items_start()
+            .gap(px(8.))
+            .child(
+                field(&row.name, names, px(8.), palette, cx)
+                    .max_w(names)
+                    .flex_none()
+                    .bg(transparent_black())
+                    .border_1()
+                    .border_color(if accepted { palette.line } else { palette.red })
+                    .text_color(palette.secondary),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(4.))
+                    .children(row.options.iter().enumerate().map(|(option, entry)| {
+                        let id = ElementId::Name(format!("remove-{at}-{option}").into());
+                        let label = format!("Remove {}", entry.words);
+                        let remove = icon_button(id, label, CROSS, palette)
+                            .w(px(20.))
+                            .h(px(24.))
+                            .absolute()
+                            .right_0()
+                            .top_0();
+                        field(entry, px(54.), px(20.), palette, cx).child(remove.on_click(
+                            cx.listener(move |this, _, window, cx| {
+                                this.remove_option(at, option, window, cx);
+                            }),
+                        ))
+                    }))
+                    .child(
+                        option_button(("add", at), "+ Add".into(), false, palette).on_click(
+                            cx.listener(move |this, _, window, cx| this.add_option(at, window, cx)),
+                        ),
+                    )
+                    .when(!used, |row| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .px(px(4.))
+                                .line_height(px(24.))
+                                .text_size(px(12.))
+                                .text_color(palette.secondary)
+                                .child("Not in the text"),
+                        )
+                    })
+                    .children(missing),
+            )
+            .children(again)
+            .child(
+                icon_button(
+                    ("remove", at),
+                    format!("Remove {name}, but leave its words in the text"),
+                    CROSS,
+                    palette,
+                )
+                .w(px(20.))
+                .h(px(24.))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.remove_value(at, window, cx);
+                })),
+            )
+    }
+
+    /// Whether a place in the text that names the choice is what you have selected.
+    fn is_selected_in_text(&self, name: &str, window: &Window, cx: &Context<Self>) -> bool {
+        let text = self.text.read(cx);
+        let selected = text.selected_range();
+        text.focus_handle(cx).is_focused(window)
+            && text
+                .tokens()
+                .iter()
+                .any(|it| *it.token().id() == name && it.range() == selected)
+    }
+
+    /// The text, with the picked words in it.
+    pub(in crate::launcher) fn render_text(
+        &self,
+        palette: Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let picks = self.picks_here();
+        let choices = self.section.choices.iter();
+        let open = choices.filter(|choice| choice.picked(&picks).is_none());
+        let open: Vec<_> = open.map(|choice| choice.name.clone()).collect();
+        let focused = self.text.focus_handle(cx).is_focused(window);
+        // While you type in the section, a faint caret shows where Insert would go.
+        let caret = self.section.rows.is_some() && self.section.caret_placed && !focused;
+        let text = self.text.clone();
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .pl(px(26.))
+            .pr(px(14.))
+            .text_size(px(14.))
+            .line_height(px(22.))
+            .capture_action(cx.listener(|this, _: &input::Copy, _, cx| this.copy_selection(cx)))
+            .child(
+                Textarea::new(&self.text)
+                    .token(move |token, _, _| {
+                        let open = open.iter().any(|name| *token.token().id() == *name);
+                        let selected = focused && token.is_selected();
+                        div()
+                            .max_w_full()
+                            .h(px(20.))
+                            .line_height(px(20.))
+                            .px(px(3.))
+                            .rounded(px(4.))
+                            .truncate()
+                            .bg(palette.highlight)
+                            .when(selected, |words| words.bg(palette.amber.opacity(0.5)))
+                            .when(open, |words| words.text_color(palette.secondary).italic())
+                            .child(token.token().label().clone())
+                    })
+                    .on_token_click(cx.listener(|this, event: &InlineTokenClickEvent, _, cx| {
+                        this.show_in_section(event.token().id(), cx);
+                    })),
+            )
+            .when(caret, |page| {
+                page.child(
+                    canvas(
+                        |_, _, _| (),
+                        move |_, _, window, cx| {
+                            let text = text.read(cx);
+                            let at = text.selected_range().end;
+                            if let Some(place) = text.range_to_bounds(&(at..at)) {
+                                let caret = size(px(2.), place.size.height);
+                                window.paint_quad(fill(
+                                    Bounds::new(place.origin, caret),
+                                    palette.amber.opacity(0.55),
+                                ));
+                            }
+                        },
+                    )
+                    .absolute()
+                    .size_0(),
+                )
+            })
+    }
+
+    /// Shows where to change a value that was clicked in the text.
+    fn show_in_section(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.unfold(cx);
+        let Some(at) = self.section.choices.iter().position(|it| it.name == name) else {
+            return;
+        };
+        let row = match self.section.rows {
+            Some(_) => at,
+            // Only those in the text have one.
+            None => self.used(cx)[..at].iter().filter(|used| **used).count(),
+        };
+        self.section.scroll.scroll_to_item(row);
+    }
+}
+
+fn option_button(
+    id: impl Into<ElementId>,
+    words: SharedString,
+    on: bool,
+    palette: Palette,
+) -> Button {
+    pressable(id, words.clone())
+        .h(px(24.))
+        .max_w_full()
+        .flex()
+        .items_center()
+        .px(px(8.))
+        .rounded(px(6.))
+        .when(on, |option| {
+            option.bg(palette.highlight).font_weight(FontWeight::MEDIUM)
+        })
+        .when(!on, |option| {
+            option
+                .text_color(palette.secondary)
+                .hover(|option| option.bg(palette.hover))
+        })
+        .child(div().min_w_0().truncate().child(words))
+}
+
+/// A field as wide as what is in it, with this much space after that.
+fn field(entry: &Entry, least: Pixels, after: Pixels, palette: Palette, cx: &App) -> Div {
+    div()
+        .relative()
+        .h(px(24.))
+        .min_w(least)
+        .max_w_full()
+        .pl(px(8.))
+        .pr(after)
+        .rounded(px(6.))
+        .bg(palette.hover)
+        .line_height(px(24.))
+        .child(
+            div()
+                .invisible()
+                // Room for the caret, or the field would scroll sideways as you type.
+                .pr(px(4.))
+                .whitespace_nowrap()
+                .child(entry.input.read(cx).value()),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .pl(px(8.))
+                .pr(after)
+                .child(Input::new(&entry.input)),
+        )
+}
