@@ -11,8 +11,20 @@ export interface Prompt {
   label: string;
   body: string;
   tags: string[];
+  choices: Choice[];
   copy_count: number;
 }
+
+/** A part that a prompt leaves open. Its text says where, as `{{name}}`. */
+export interface Choice {
+  name: string;
+  options: string[];
+  /** One of the options. Only a choice without options has none. */
+  default: string | null;
+}
+
+/** The words for each choice, by its name. */
+export type Words = Map<string, string>;
 
 // Raycast doesn't get the PATH your terminal has. The app comes first because its
 // window uses the command inside it too.
@@ -24,20 +36,44 @@ const PLACES = [
 
 const exec = promisify(execFile);
 
+// The same places as the command finds: from the last `{{` before a `}}`.
+const PLACE = /\{\{(?!\{)((?:(?!\{\{|\}\})[^])*)\}\}/g;
+
 /** Prompts matching `query` that have `tag`, best first. Blank ones match everything. */
-export function list(query: string, tag: string): Promise<Prompt[]> {
-  return run("list", "--query", query, "--tags", tag);
+export async function list(query: string, tag: string): Promise<Prompt[]> {
+  const prompts = await run<Prompt[]>(["list", "--query", query, "--tags", tag]);
+  // A Cuecard from before choices has none.
+  return prompts.map((prompt) => ({ ...prompt, choices: prompt.choices ?? [] }));
 }
 
-/** Puts the prompt on the clipboard and counts the copy. */
-export function copy(id: number): Promise<Prompt> {
-  return run("copy", String(id));
+/** Puts `text`, made from the prompt, on the clipboard and counts the copy. */
+export function copy(id: number, text: string): Promise<Prompt> {
+  return run(["copy", String(id), "--stdin"], text);
 }
 
-async function run<T>(...args: string[]): Promise<T> {
+/** The choices that the text names. */
+export function openChoices({ body, choices }: Prompt): Choice[] {
+  const names = new Set([...body.matchAll(PLACE)].map(([, name]) => name.trim()));
+  return choices.filter((choice) => names.has(choice.name));
+}
+
+/** The text with the words in it. Shows the name of a choice where they are empty. */
+export function fill({ body, choices }: Prompt, words: Words = new Map()): string {
+  return body.replace(PLACE, (place, name: string) => {
+    const choice = choices.find((choice) => choice.name === name.trim());
+    return choice ? (words.get(choice.name) ?? choice.default) || choice.name : place;
+  });
+}
+
+async function run<T>(args: string[], input?: string): Promise<T> {
   const program = PLACES.find((place) => existsSync(place)) ?? "cuecard";
   try {
-    const { stdout } = await exec(program, args, { maxBuffer: Infinity });
+    const running = exec(program, args, { maxBuffer: Infinity });
+    if (input !== undefined) {
+      // A command that fails before it reads this says why itself.
+      running.child.stdin?.on("error", () => {}).end(input);
+    }
+    const { stdout } = await running;
     return JSON.parse(stdout);
   } catch (error) {
     const { code, stderr } = error as { code?: unknown; stderr?: string };

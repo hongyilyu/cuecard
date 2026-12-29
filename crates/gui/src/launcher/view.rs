@@ -1,13 +1,16 @@
 //! How the window looks.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, ElementId, Entity, Focusable, FontWeight, Hsla,
+    AnyElement, AnyView, App, ClickEvent, Context, ElementId, Entity, Focusable, FontWeight, Hsla,
     IntoElement, MouseButton, Render, Role, SharedString, Stateful, Toggled, Window, div,
     prelude::*, px, svg, uniform_list,
 };
-use gpui_base::input::{Input, InputBaseState, InputEditorStyle, InputModeKind, Textarea};
+use gpui_base::input::{Input, InputBaseState, InputEditorStyle, InputModeKind};
 
-use super::{Cancel, Card, ConfirmDelete, Copy, Delete, Launcher, NewPrompt};
+use super::{
+    Cancel, Card, ConfirmDelete, Copy, Delete, Launcher, NewPrompt,
+    choices::{Picks, fill},
+};
 use crate::{
     frame,
     theme::{PENCIL, PLUS, Palette, SEARCH, TAG, TRASH},
@@ -47,6 +50,8 @@ impl Render for Launcher {
             .on_action(cx.listener(Self::edit_title))
             .on_action(cx.listener(Self::edit_text))
             .on_action(cx.listener(Self::edit_tags))
+            .on_action(cx.listener(Self::next_value))
+            .on_action(cx.listener(Self::previous_value))
             .size_full()
             .flex()
             .font_family(self.font.clone())
@@ -182,13 +187,15 @@ impl Launcher {
             Some(prompt) => (
                 prompt.id.to_string(),
                 prompt.label.clone(),
-                snippet(&prompt.body, prompt.title.is_none()),
+                snippet(
+                    &fill(&prompt.body, &prompt.choices, &Picks::new()),
+                    prompt.title.is_none(),
+                ),
             ),
-            None => (
-                "new".to_owned(),
-                "New prompt".to_owned(),
-                snippet(&self.content(card).text, false),
-            ),
+            None => ("new".to_owned(), "New prompt".to_owned(), {
+                let new = self.content(card);
+                snippet(&fill(&new.text, &new.choices, &Picks::new()), false)
+            }),
         };
         let tags = self.prompt(card).map(|prompt| prompt.tags.join(", "));
         let hint = [
@@ -289,6 +296,9 @@ impl Launcher {
                     .justify_end()
                     .gap(px(2.))
                     .px(px(10.))
+                    .when(self.can_start_choices(), |bar| {
+                        bar.child(self.render_start_choices(palette, cx))
+                    })
                     .when(self.selected.is_some(), |bar| {
                         bar.child(icon_button("delete", "Delete", TRASH, palette).on_click(
                             cx.listener(|this, _, window, cx| this.delete(&Delete, window, cx)),
@@ -311,16 +321,8 @@ impl Launcher {
                             .font_weight(FontWeight::BOLD)
                             .child(Input::new(&self.title)),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .pl(px(26.))
-                            .pr(px(14.))
-                            .text_size(px(14.))
-                            .line_height(px(22.))
-                            .child(Textarea::new(&self.text)),
-                    )
+                    .children(self.render_section(palette, window, cx))
+                    .child(self.render_text(palette, window, cx))
                     .child(
                         div()
                             .key_context("Tags")
@@ -404,8 +406,10 @@ impl Launcher {
                 .map(|prompt| copies(prompt.copy_count));
             status(copies.unwrap_or_default().into()).text_color(palette.secondary)
         };
-        // Enter alone copies while you search. In the text it starts a new line.
-        let copy_keys = if self.search.focus_handle(cx).is_focused(window) {
+        // Enter alone copies while you search or fill in a value. In the text it starts a
+        // new line.
+        let copies = self.search.focus_handle(cx).is_focused(window) || self.filling_in(window, cx);
+        let copy_keys = if copies {
             "↵".to_owned()
         } else {
             keys("↵")
@@ -449,7 +453,7 @@ impl Launcher {
     }
 }
 
-fn style_field<M: InputModeKind>(
+pub fn style_field<M: InputModeKind>(
     field: &Entity<InputBaseState<M>>,
     palette: Palette,
     cx: &mut App,
@@ -495,13 +499,14 @@ fn status(text: SharedString) -> gpui::Div {
     div().flex_1().min_w_0().truncate().child(text)
 }
 
-fn icon_button(
-    id: &'static str,
-    label: &'static str,
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
     path: &'static str,
     palette: Palette,
 ) -> Stateful<gpui::Div> {
-    pressable(id, label)
+    let label = label.into();
+    pressable(id, label.clone())
         .size(px(28.))
         .flex()
         .items_center()
@@ -509,6 +514,36 @@ fn icon_button(
         .rounded(px(7.))
         .hover(|button| button.bg(palette.selected))
         .child(icon(path, palette))
+        .tooltip(tooltip(label, palette))
+}
+
+struct Tooltip(SharedString, Palette);
+
+impl Render for Tooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let Self(words, palette) = self;
+        div().p(px(4.)).child(
+            div()
+                .max_w(px(320.))
+                .px(px(8.))
+                .py(px(4.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(palette.edge)
+                .bg(palette.sheet.alpha(1.))
+                .text_size(px(12.))
+                .text_color(palette.text)
+                .child(words.clone()),
+        )
+    }
+}
+
+pub fn tooltip(
+    words: impl Into<SharedString>,
+    palette: Palette,
+) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    let words = words.into();
+    move |_, cx| cx.new(|_| Tooltip(words.clone(), palette)).into()
 }
 
 fn button(
@@ -547,9 +582,11 @@ fn button(
 }
 
 /// A button that leaves the keyboard focus where it is.
-fn pressable(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<gpui::Div> {
+pub fn pressable(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<gpui::Div> {
+    let label = label.into();
     div()
         .id(id)
+        .debug_selector(|| label.to_string())
         .role(Role::Button)
         .aria_label(label)
         // Otherwise a press here would also drag the window.

@@ -1,3 +1,4 @@
+mod choices;
 mod coming_back;
 mod replacement_window;
 mod save;
@@ -24,7 +25,9 @@ impl FakeLibrary {
     fn with(prompts: &[(Option<&str>, &str)]) -> Arc<Self> {
         let library = Self::default();
         for (title, body) in prompts {
-            library.add(title.unwrap_or_default(), "", body).unwrap();
+            library
+                .add(&draft(title.unwrap_or_default(), body))
+                .unwrap();
         }
         Arc::new(library)
     }
@@ -33,7 +36,7 @@ impl FakeLibrary {
     fn tagged(tags: [&str; 3]) -> Arc<Self> {
         let library = Self::with(PROMPTS);
         for (id, tags) in iter::zip(1.., tags) {
-            library.edit(id, None, Some(tags), None).unwrap();
+            library.edit_elsewhere(id, None, Some(tags), None).unwrap();
         }
         library
     }
@@ -53,6 +56,22 @@ impl FakeLibrary {
         Ok(prompt.clone())
     }
 
+    fn edit_elsewhere(
+        &self,
+        id: i64,
+        title: Option<&str>,
+        tags: Option<&str>,
+        text: Option<&str>,
+    ) -> Result<Prompt, Error> {
+        let draft = Draft {
+            title: title.map(Into::into),
+            text: text.map(Into::into),
+            tags: tags.map(Into::into),
+            choices: None,
+        };
+        self.edit(id, &draft)
+    }
+
     fn bodies(&self) -> Vec<String> {
         let prompts = self.prompts.lock().unwrap();
         prompts.iter().map(|prompt| prompt.body.clone()).collect()
@@ -63,16 +82,28 @@ impl FakeLibrary {
     }
 }
 
-fn prompt(id: i64, title: &str, tags: &str, body: &str) -> Prompt {
+fn draft(title: &str, text: &str) -> Draft {
+    Draft {
+        title: Some(title.into()),
+        text: Some(text.into()),
+        ..Default::default()
+    }
+}
+
+/// What `old` is after saving the changes in `draft`.
+fn prompt(id: i64, old: Content, draft: &Draft) -> Prompt {
+    let title = draft.title.clone().unwrap_or(old.title);
     let title = Some(title.trim().to_owned()).filter(|title| !title.is_empty());
+    let body = draft.text.clone().unwrap_or(old.text);
     Prompt {
         id,
         label: title
             .clone()
             .unwrap_or_else(|| body.lines().next().unwrap().into()),
         title,
-        body: body.into(),
-        tags: tag_names(tags),
+        body,
+        tags: tag_names(draft.tags.as_ref().unwrap_or(&old.tags)),
+        choices: draft.choices.clone().unwrap_or(old.choices),
         copy_count: 0,
     }
 }
@@ -85,29 +116,17 @@ impl Library for FakeLibrary {
         Ok(prompts)
     }
 
-    fn add(&self, title: &str, tags: &str, body: &str) -> Result<Prompt, Error> {
+    fn add(&self, draft: &Draft) -> Result<Prompt, Error> {
         self.check()?;
         let mut prompts = self.prompts.lock().unwrap();
-        let added = prompt(prompts.len() as i64 + 1, title, tags, body);
+        let added = prompt(prompts.len() as i64 + 1, Content::default(), draft);
         prompts.push(added.clone());
         Ok(added)
     }
 
-    fn edit(
-        &self,
-        id: i64,
-        title: Option<&str>,
-        tags: Option<&str>,
-        body: Option<&str>,
-    ) -> Result<Prompt, Error> {
+    fn edit(&self, id: i64, draft: &Draft) -> Result<Prompt, Error> {
         self.change(id, |saved| {
-            let old = Content::from(&*saved);
-            *saved = prompt(
-                id,
-                title.unwrap_or(&old.title),
-                tags.unwrap_or(&old.tags),
-                body.unwrap_or(&old.text),
-            );
+            *saved = prompt(id, Content::from(&*saved), draft)
         })
     }
 

@@ -7,7 +7,8 @@ use std::{
     process::{Command, Stdio},
 };
 
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::json;
 
 const PROGRAM: &str = "cuecard";
 
@@ -19,7 +20,27 @@ pub struct Prompt {
     pub label: String,
     pub body: String,
     pub tags: Vec<String>,
+    pub choices: Vec<Choice>,
     pub copy_count: i64,
+}
+
+/// A part that a prompt leaves open. Its text says where, as `{{name}}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    pub name: String,
+    pub options: Vec<String>,
+    /// One of the options. Only a choice without options has none.
+    pub default: Option<String>,
+}
+
+/// What you changed, and only that: saving a new title must not bring back text
+/// that has been changed elsewhere since.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Draft {
+    pub title: Option<String>,
+    pub text: Option<String>,
+    pub tags: Option<String>,
+    pub choices: Option<Vec<Choice>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -39,15 +60,9 @@ pub enum Error {
 pub trait Library: Send + Sync + 'static {
     /// Prompts matching `query`, best first. An empty query lists them all.
     fn list(&self, query: &str) -> Result<Vec<Prompt>, Error>;
-    fn add(&self, title: &str, tags: &str, body: &str) -> Result<Prompt, Error>;
-    /// `None` leaves what is saved as it is.
-    fn edit(
-        &self,
-        id: i64,
-        title: Option<&str>,
-        tags: Option<&str>,
-        body: Option<&str>,
-    ) -> Result<Prompt, Error>;
+    fn add(&self, draft: &Draft) -> Result<Prompt, Error>;
+    /// Leaves what isn't in the draft as it is.
+    fn edit(&self, id: i64, draft: &Draft) -> Result<Prompt, Error>;
     fn delete(&self, id: i64) -> Result<Prompt, Error>;
     /// Puts `text` on the clipboard and counts the copy, leaving the saved text alone.
     fn copy(&self, id: i64, text: &str) -> Result<Prompt, Error>;
@@ -94,6 +109,21 @@ impl Cli {
             serde_json::from_slice(&output.stderr).map_err(|_| Error::Unexpected)?;
         Err(Error::Failed(failure.error.message))
     }
+
+    fn save(&self, command: &[&str], draft: &Draft) -> Result<Prompt, Error> {
+        let choices = draft.choices.as_ref().map(|it| json!(it).to_string());
+        let mut args = command.to_vec();
+        if let Some(title) = &draft.title {
+            args.extend(["--title", title]);
+        }
+        if let Some(tags) = &draft.tags {
+            args.extend(["--tags", tags]);
+        }
+        if let Some(choices) = &choices {
+            args.extend(["--choices", choices]);
+        }
+        self.run(&args, draft.text.as_deref().unwrap_or_default())
+    }
 }
 
 impl Library for Cli {
@@ -101,29 +131,17 @@ impl Library for Cli {
         self.run(&["list", "--query", query], "")
     }
 
-    fn add(&self, title: &str, tags: &str, body: &str) -> Result<Prompt, Error> {
-        self.run(&["add", "--title", title, "--tags", tags], body)
+    fn add(&self, draft: &Draft) -> Result<Prompt, Error> {
+        self.save(&["add"], draft)
     }
 
-    fn edit(
-        &self,
-        id: i64,
-        title: Option<&str>,
-        tags: Option<&str>,
-        body: Option<&str>,
-    ) -> Result<Prompt, Error> {
+    fn edit(&self, id: i64, draft: &Draft) -> Result<Prompt, Error> {
         let id = id.to_string();
-        let mut args = vec!["edit", &id];
-        if let Some(title) = title {
-            args.extend(["--title", title]);
+        let mut command = vec!["edit", &id];
+        if draft.text.is_some() {
+            command.push("--stdin");
         }
-        if let Some(tags) = tags {
-            args.extend(["--tags", tags]);
-        }
-        if body.is_some() {
-            args.push("--stdin");
-        }
-        self.run(&args, body.unwrap_or_default())
+        self.save(&command, draft)
     }
 
     fn delete(&self, id: i64) -> Result<Prompt, Error> {
@@ -157,7 +175,7 @@ mod tests {
     fn passes_everything_on_to_the_command() {
         let directory = tempfile::tempdir().unwrap();
         let program = directory.path().join("cuecard");
-        // Answers with what it was given: the arguments as title, the input as text.
+        // Answers with what it was given: each argument as a tag, the input as text.
         fs::write(
             &program,
             r#"#!/bin/sh
@@ -165,31 +183,69 @@ if [ "$1" = delete ]; then
     echo '{"error":{"code":"library","message":"the disk is full"}}' >&2
     exit 1
 fi
-prompt=$(printf '{"id":7,"title":"%s","label":"","body":"%s","tags":[],"copy_count":0}' "$*" "$(cat)")
-if [ "$1" = list ]; then echo "[$prompt]"; else echo "$prompt"; fi
+if [ "$1" = list ]; then list=1; fi
+for arg; do args="$args,\"$(printf %s "$arg" | sed 's/"/\\"/g')\""; done
+prompt=$(printf '{"id":7,"title":null,"label":"","body":"%s","tags":[%s],"choices":[],"copy_count":0}' "$(cat)" "${args#,}")
+if [ "$list" ]; then echo "[$prompt]"; else echo "$prompt"; fi
 "#,
         )
         .unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
         let cli = Cli { program };
-        let given = |prompt: Prompt| (prompt.title.unwrap(), prompt.body);
+        let given = |prompt: Prompt| (prompt.tags.join(" "), prompt.body);
+        let draft = Draft::default;
 
         let found = cli.list("bugs").unwrap().remove(0);
         assert_eq!(given(found), ("list --query bugs".into(), "".into()));
-        let added = cli.add("Review", "#git", "Find bugs.").unwrap();
+        let new = Draft {
+            title: Some("Review".into()),
+            text: Some("Find bugs.".into()),
+            tags: Some("#git".into()),
+            ..draft()
+        };
         assert_eq!(
-            given(added),
+            given(cli.add(&new).unwrap()),
             ("add --title Review --tags #git".into(), "Find bugs.".into())
         );
-        let renamed = cli.edit(7, Some("Review"), None, None).unwrap();
-        assert_eq!(given(renamed), ("edit 7 --title Review".into(), "".into()));
-        let tagged = cli.edit(7, None, Some("#git"), None).unwrap();
-        assert_eq!(given(tagged), ("edit 7 --tags #git".into(), "".into()));
-        let rewritten = cli.edit(7, None, None, Some("Find bugs.")).unwrap();
-        assert_eq!(
-            given(rewritten),
-            ("edit 7 --stdin".into(), "Find bugs.".into())
-        );
+        let choices = Some(vec![Choice {
+            name: "Where".into(),
+            options: vec!["this repo".into()],
+            default: Some("this repo".into()),
+        }]);
+        for (changes, args, text) in [
+            (
+                Draft {
+                    title: Some("Review".into()),
+                    ..draft()
+                },
+                "edit 7 --title Review",
+                "",
+            ),
+            (
+                Draft {
+                    tags: Some("#git".into()),
+                    ..draft()
+                },
+                "edit 7 --tags #git",
+                "",
+            ),
+            (
+                Draft {
+                    text: Some("Find bugs.".into()),
+                    ..draft()
+                },
+                "edit 7 --stdin",
+                "Find bugs.",
+            ),
+            (
+                Draft { choices, ..draft() },
+                r#"edit 7 --choices [{"name":"Where","options":["this repo"],"default":"this repo"}]"#,
+                "",
+            ),
+        ] {
+            let edited = cli.edit(7, &changes).unwrap();
+            assert_eq!(given(edited), (args.into(), text.into()));
+        }
         let copied = cli.copy(7, "Find bugs.").unwrap();
         assert_eq!(
             given(copied),

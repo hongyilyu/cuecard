@@ -168,7 +168,9 @@ fn forgets_another_change_undone_meanwhile(cx: &mut TestAppContext) {
     press("primary-t", cx);
     cx.simulate_input("git");
     press("primary-f tab", cx);
-    library.edit(1, Some("New title"), None, None).unwrap();
+    library
+        .edit_elsewhere(1, Some("New title"), None, None)
+        .unwrap();
     cx.update(|window, cx| window.dispatch_action(Box::new(Save), cx));
     press_without_waiting("!", cx);
     press_without_waiting("backspace", cx);
@@ -251,7 +253,9 @@ fn shows_text_changed_elsewhere_and_leaves_it_alone(cx: &mut TestAppContext) {
 
     press("primary-t", cx);
     cx.simulate_input("git");
-    library.edit(1, None, None, Some("New text.")).unwrap();
+    library
+        .edit_elsewhere(1, None, None, Some("New text."))
+        .unwrap();
     press("enter", cx);
 
     assert_eq!(page(&launcher, cx).1, "New text.");

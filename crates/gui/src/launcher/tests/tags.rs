@@ -132,7 +132,7 @@ fn added_elsewhere_are_not_yours_to_undo(cx: &mut TestAppContext) {
     let (launcher, cx) = open(library.clone(), cx);
 
     press("tab !", cx);
-    library.edit(1, None, Some("git"), None).unwrap();
+    library.edit_elsewhere(1, None, Some("git"), None).unwrap();
     press("primary-s primary-t", cx);
     assert_eq!(tags(&launcher, cx), "git ");
     press("primary-z", cx);
@@ -298,7 +298,7 @@ fn come_into_view_with_the_prompt_you_are_on(cx: &mut TestAppContext) {
     let library = FakeLibrary::with(&[(None, "Say hello."); 60]);
     let names = ["first-long-tag", "second-long-tag", "third-long-tag", "z"];
     for (id, name) in iter::zip(57.., names) {
-        library.edit(id, None, Some(name), None).unwrap();
+        library.edit_elsewhere(id, None, Some(name), None).unwrap();
     }
     let (launcher, cx) = open(library, cx);
     let offsets = |cx: &mut VisualTestContext| {
@@ -328,7 +328,7 @@ fn come_into_view_with_the_prompt_you_are_on(cx: &mut TestAppContext) {
 #[gpui::test]
 fn keep_the_prompt_in_view_when_the_last_one_goes(cx: &mut TestAppContext) {
     let library = FakeLibrary::with(&[(None, "Say hello."); 60]);
-    library.edit(60, None, Some("git"), None).unwrap();
+    library.edit_elsewhere(60, None, Some("git"), None).unwrap();
     let (launcher, cx) = open(library, cx);
 
     press("ctrl-tab primary-t primary-a backspace enter", cx);

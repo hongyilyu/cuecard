@@ -56,10 +56,10 @@ with Ctrl+C when the window closes. **Copy** always keeps it.
 | --- | --- |
 | Type | Search |
 | ↑ ↓ | Move through the list |
-| ↵ in the search | Copy and dismiss |
+| ↵ in the search or a value | Copy and dismiss |
 | ⌘↵ | Copy and dismiss, from anywhere |
 | ⌘1 to ⌘9 | Copy the prompt with that number in the list and dismiss |
-| ⇥ | Go from the search to the title, then the text |
+| ⇥ | Go from the search to the title, then the values you type, then the text |
 | ⌘T | Go to the tags of the prompt. ↵ there saves |
 | ⌘F | Go back to the search |
 | ⌃⇥ | List only the prompts with the next tag. ⇧⌃⇥ goes back |
@@ -78,6 +78,28 @@ saving it, select it all and copy it as in any other app.
 On Linux, the shortcut that opens Cuecard also brings the window forward when it
 is behind another one, and dismisses it when it is in front with nothing unsaved.
 
+### Choices
+
+A prompt can leave parts open, such as where to look or which ticket to fix. You pick
+those in a section above the text, and the text shows what you picked. **Copy** copies
+it like that. The prompt itself doesn't change, so the next copy starts from the
+defaults again.
+
+- **Pick** — Click a choice, or **Other…** to type something for this copy only. If a
+  value has no choices and is still empty, **Copy** takes you to its field first.
+- **Change what you start with** — Point at a choice and click the pin at its top left.
+- **Make one** — Select words in the text and click the sliders at the top right. The
+  words become the first choice of a new value. Give it a name and add more choices.
+  For another value, click **Edit choices**, then **New value**.
+- **Change them** — Click **Edit choices**. A new name changes in the text too. Removing
+  a value leaves the words you see. **Insert at cursor** puts a value in the text,
+  also a second time. You can also type its name in the text, as `{{name}}`.
+- **Fold the section away** — Click **Choices**. The line then lists what is picked.
+
+In the text, a value is one piece. Click it to see where to change it, or type to
+replace it with your own words. Changing a name or removing a value starts the undo
+history of the text over.
+
 ## Raycast extension
 
 On macOS you can find and copy prompts from [Raycast](https://www.raycast.com)
@@ -95,7 +117,11 @@ Run these again when the `raycast` folder has changed.
 
 Type to search, press ⌘P to list only the prompts with one tag, and press ↵ to
 copy. Search, order and copy counts are the same as in the desktop app. To write
-or change a prompt, use the app.
+or change a prompt, or what there is to pick from, use the app.
+
+When a prompt leaves parts open, ↵ asks for them first. Pick a value from each menu, or
+**Other…** to type one. The finished text is below, and ⌘↵ copies it. To skip that,
+press ⌘↵ in the list. It copies the defaults, and asks only if a value has none.
 
 ## Command line
 
@@ -139,10 +165,10 @@ Tags are single words, separated by spaces or commas and saved in lowercase. The
 search looks at them too, whatever the case. `list --tags` keeps only prompts with
 all of the given tags.
 
-### Choices
+### Choices on the command line
 
-A prompt can leave parts open, to pick each time you copy it. Write `{{name}}` in the
-text and say what there is to pick from:
+To leave a part of a prompt open, write `{{name}}` in the text and say what there is to
+pick from:
 
 ```sh
 echo "Find bugs in {{Where}} for {{Ticket}}." | cuecard add --choices '[
@@ -167,8 +193,8 @@ Names and options are one line each, and a name can't have braces or `=` in it. 
 around anything that isn't the name of a choice are copied as they are. The list and the
 search use the defaults, or the name of a choice that has none.
 
-For now, only the command lets you pick. The desktop app copies the braces. Raycast
-copies the defaults, and can't copy a prompt that needs a value.
+The desktop app has a [section for picking](#choices), and
+[Raycast](#raycast-extension) has a form.
 
 ### Where prompts are stored
 

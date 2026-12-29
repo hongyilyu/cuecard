@@ -4,16 +4,7 @@ use std::ops::Range;
 
 use gpui_base::input::{InlineToken, InputContent};
 
-use crate::cli::Prompt;
-
-/// What you changed, and only that: saving a new title must not bring back text
-/// that has been changed elsewhere since.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Draft {
-    pub title: Option<String>,
-    pub text: Option<String>,
-    pub tags: Option<String>,
-}
+use crate::cli::{Choice, Draft, Prompt};
 
 impl Draft {
     /// Drops what is already saved. `None` means nothing is left. What is just being
@@ -30,6 +21,9 @@ impl Draft {
             tags: self
                 .tags
                 .filter(|new| saving.tags.is_some() || tag_names(new) != tag_names(&saved.tags)),
+            choices: self
+                .choices
+                .filter(|new| saving.choices.is_some() || *new != saved.choices),
         };
         (draft != Self::default()).then_some(draft)
     }
@@ -42,6 +36,7 @@ pub struct Content {
     pub text: String,
     /// Like "git review ", with a space at the end for going on with another.
     pub tags: String,
+    pub choices: Vec<Choice>,
 }
 
 impl From<&Prompt> for Content {
@@ -50,6 +45,7 @@ impl From<&Prompt> for Content {
             title: prompt.title.clone().unwrap_or_default(),
             text: prompt.body.clone(),
             tags: prompt.tags.iter().map(|tag| format!("{tag} ")).collect(),
+            choices: prompt.choices.clone(),
         }
     }
 }
