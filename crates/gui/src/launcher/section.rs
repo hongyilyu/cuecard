@@ -92,20 +92,18 @@ impl Launcher {
         picks.cloned().unwrap_or_default()
     }
 
-    /// The fields on screen, top to bottom, and which row each is in.
-    fn entries(&self, cx: &App) -> Vec<(usize, &Entry)> {
+    /// The fields on screen, top to bottom.
+    fn entries(&self, cx: &App) -> Vec<&Entry> {
         if Self::folded(cx) {
             return Vec::new();
         }
         match &self.section.rows {
-            Some(rows) => iter::zip(0.., rows)
-                .flat_map(|(row, it)| it.entries().map(move |entry| (row, entry)))
-                .collect(),
+            Some(rows) => rows.iter().flat_map(Row::entries).collect(),
             None => {
                 let choices = iter::zip(&self.section.choices, self.used(cx));
-                let shown = choices.filter(|(_, used)| *used).map(|(choice, _)| choice);
-                iter::zip(0.., shown)
-                    .filter_map(|(row, it)| Some((row, self.section.others.get(&it.name)?)))
+                let shown = choices.filter(|(_, used)| *used);
+                shown
+                    .filter_map(|(it, _)| self.section.others.get(&it.name))
                     .collect()
             }
         }
@@ -271,7 +269,7 @@ impl Launcher {
     /// Goes to the field of a choice that must be filled in before copying.
     pub(super) fn ask_for(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.stop_changing(window, cx);
-        self.show_in_section(name, cx);
+        self.unfold(cx);
         if let Some(entry) = self.section.others.get(name) {
             self.focus_entry(&entry.input, window, cx);
         }
@@ -324,8 +322,9 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) {
         let next = self.entry_with_keyboard(window, cx).map_or(0, |at| at + 1);
-        if !self.focus_nth(next, window, cx) {
-            self.edit_text(&EditText, window, cx);
+        match self.entries(cx).get(next) {
+            Some(entry) => self.focus_entry(&entry.input, window, cx),
+            None => self.edit_text(&EditText, window, cx),
         }
     }
 
@@ -335,19 +334,11 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let at = self.entry_with_keyboard(window, cx).unwrap_or_default();
-        if at == 0 || !self.focus_nth(at - 1, window, cx) {
-            self.edit_title(&EditTitle, window, cx);
+        let at = self.entry_with_keyboard(window, cx);
+        match at.and_then(|at| self.entries(cx).into_iter().nth(at.checked_sub(1)?)) {
+            Some(entry) => self.focus_entry(&entry.input, window, cx),
+            None => self.edit_title(&EditTitle, window, cx),
         }
-    }
-
-    fn focus_nth(&self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(&(row, entry)) = self.entries(cx).get(at) else {
-            return false;
-        };
-        self.section.scroll.scroll_to_item(row);
-        self.focus_entry(&entry.input, window, cx);
-        true
     }
 
     /// You are typing words for this copy.
@@ -357,7 +348,7 @@ impl Launcher {
 
     fn entry_with_keyboard(&self, window: &Window, cx: &App) -> Option<usize> {
         let mut entries = self.entries(cx).into_iter();
-        entries.position(|(_, entry)| entry.input.focus_handle(cx).is_focused(window))
+        entries.position(|entry| entry.input.focus_handle(cx).is_focused(window))
     }
 
     /// Turns the choices into fields to change them in.
@@ -390,6 +381,7 @@ impl Launcher {
             self.show_choices(self.section.choices.clone(), window, cx);
             self.section.caret_placed = caret_placed;
         }
+        self.failure = None;
         cx.notify();
     }
 
@@ -625,7 +617,6 @@ impl Launcher {
         if in_text {
             self.put_in_text(&choice, place, window, cx);
         }
-        self.section.scroll.scroll_to_bottom();
         let rows = self.section.rows.iter().flatten();
         if let Some(name) = rows.last().map(|row| row.name.input.clone()) {
             self.focus_entry(&name, window, cx);

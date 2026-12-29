@@ -46,9 +46,9 @@ export async function list(query: string, tag: string): Promise<Prompt[]> {
   return prompts.map((prompt) => ({ ...prompt, choices: prompt.choices ?? [] }));
 }
 
-/** Puts the prompt, or `text` made from it, on the clipboard and counts the copy. */
-export function copy(id: number, text?: string): Promise<Prompt> {
-  return run(["copy", String(id), ...(text === undefined ? [] : ["--stdin"])], text);
+/** Puts `text`, made from the prompt, on the clipboard and counts the copy. */
+export function copy(id: number, text: string): Promise<Prompt> {
+  return run(["copy", String(id), "--stdin"], text);
 }
 
 /** The choices that the text names. */
@@ -65,11 +65,14 @@ export function fill({ body, choices }: Prompt, words: Words = new Map()): strin
   });
 }
 
-async function run<T>(args: string[], input = ""): Promise<T> {
+async function run<T>(args: string[], input?: string): Promise<T> {
   const program = PLACES.find((place) => existsSync(place)) ?? "cuecard";
   try {
     const running = exec(program, args, { maxBuffer: Infinity });
-    running.child.stdin?.end(input);
+    if (input !== undefined) {
+      // A command that fails before it reads this says why itself.
+      running.child.stdin?.on("error", () => {}).end(input);
+    }
     const { stdout } = await running;
     return JSON.parse(stdout);
   } catch (error) {

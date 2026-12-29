@@ -624,3 +624,23 @@ fn never_take_a_name_that_is_in_the_text(cx: &mut TestAppContext) {
 
     assert_eq!(saved(&library).body, "Use {{Format}} for {{Value 1}}.");
 }
+
+#[gpui::test]
+fn come_into_view_as_you_add_them(cx: &mut TestAppContext) {
+    let places = ["Where", "History", "Finish with"].map(|name| choice(name, &["here", "there"]));
+    let (_, cx) = open(library(&places), cx);
+    cx.simulate_resize(gpui::size(px(640.), px(320.)));
+
+    click_on("Edit choices", cx);
+    press("tab tab tab tab", cx);
+    for number in 3..9 {
+        press("enter", cx);
+        cx.simulate_input("another place");
+        cx.run_until_parked();
+        let head = cx.debug_bounds("Done").unwrap();
+        let field = format!("Choice {number} of Where");
+        let field = cx.debug_bounds(field.leak()).unwrap();
+        let below = field.bottom() - head.bottom();
+        assert!(px(0.) < below && below <= px(70.), "{number}: {below}");
+    }
+}

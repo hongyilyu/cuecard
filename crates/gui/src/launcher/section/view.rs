@@ -4,8 +4,8 @@ use std::iter;
 
 use gpui::{
     App, Bounds, ClickEvent, Context, Div, ElementId, Focusable, FontWeight, IntoElement, Pixels,
-    Role, SharedString, Stateful, TextRun, Transformation, Window, canvas, div, fill, font,
-    percentage, prelude::*, px, size, svg, transparent_black,
+    Role, ScrollHandle, SharedString, Stateful, TextRun, Transformation, Window, canvas, div, fill,
+    font, percentage, prelude::*, px, size, svg, transparent_black,
 };
 use gpui_base::input::{self, InlineTokenClickEvent, Input, Textarea};
 
@@ -99,7 +99,8 @@ impl Launcher {
                     None => self.render_choice(choice, &picks, names, palette, window, cx),
                 }),
         );
-        Some(section.child(rows))
+        let typing = self.entry_with_keyboard(window, cx).is_some();
+        Some(section.child(rows.when(typing, |rows| rows.child(reveal(&self.section.scroll)))))
     }
 
     /// The line you fold the section with. Folded, it says what is picked.
@@ -288,7 +289,7 @@ impl Launcher {
         let pick = option_button(ElementId::Name(id("option")), words.clone(), on, palette)
             .aria_toggled(on.into())
             // Words that may not fit.
-            .when(self.width(option, window) > px(200.), |pick| {
+            .when(self.width(option, window) > px(190.), |pick| {
                 pick.tooltip(tooltip(words, palette))
             })
             .on_click(on_click(Self::pick_option));
@@ -518,6 +519,26 @@ impl Launcher {
                 )
             })
     }
+}
+
+/// Scrolls to the field that just got the keyboard, which asks for it while it is laid out.
+/// Goes after the fields.
+fn reveal(scroll: &ScrollHandle) -> impl IntoElement {
+    let scroll = scroll.clone();
+    let prepaint = move |_, window: &mut Window, cx: &mut App| {
+        let Some(field) = window.take_autoscroll() else {
+            return;
+        };
+        let (view, mut offset) = (scroll.bounds(), scroll.offset());
+        if field.top() < view.top() {
+            offset.y += view.top() - field.top();
+        } else if field.bottom() > view.bottom() {
+            offset.y -= field.bottom() - view.bottom();
+        }
+        scroll.set_offset(offset);
+        window.defer(cx, |window, _| window.refresh());
+    };
+    canvas(prepaint, |_, _, _, _| ()).absolute().size_0()
 }
 
 fn option_button(

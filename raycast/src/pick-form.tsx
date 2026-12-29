@@ -16,8 +16,8 @@ interface Props {
 /** Picks what goes into the open parts of a prompt, and shows the finished text below. */
 export function PickForm({ prompt, choices, onCopy }: Props) {
   // By the name of the choice: the item picked in its menu, and what is in its field.
-  const [picked, setPicked] = useState<Words>(new Map());
-  const [typed, setTyped] = useState<Words>(new Map());
+  const [picked, setPicked] = useState(new Map<string, string>());
+  const [typed, setTyped] = useState(new Map<string, string>());
   const [asked, setAsked] = useState(false);
   const firstMissing = useRef<Form.TextField>(null);
 

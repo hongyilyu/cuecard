@@ -46,16 +46,17 @@ export default function SearchPrompts() {
 function Item({ prompt }: { prompt: Prompt }) {
   const { push } = useNavigation();
   const choices = openChoices(prompt);
+  const text = fill(prompt);
   const pick = () => push(<PickForm prompt={prompt} choices={choices} onCopy={(text) => copyAndClose(prompt, text)} />);
   const needsWords = choices.some((choice) => choice.default === null);
-  const copyAsIs = () => (needsWords ? pick() : copyAndClose(prompt));
+  const copyAsIs = () => (needsWords ? pick() : copyAndClose(prompt, text));
 
   return (
     <List.Item
       title={prompt.label}
       detail={
         <List.Item.Detail
-          markdown={plain(fill(prompt))}
+          markdown={plain(text)}
           metadata={
             <List.Item.Detail.Metadata>
               {prompt.tags.length > 0 && (
@@ -84,7 +85,7 @@ function Item({ prompt }: { prompt: Prompt }) {
   );
 }
 
-async function copyAndClose(prompt: Prompt, text?: string) {
+async function copyAndClose(prompt: Prompt, text: string) {
   try {
     await copy(prompt.id, text);
   } catch (error) {
