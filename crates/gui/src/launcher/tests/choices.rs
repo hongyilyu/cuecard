@@ -1,4 +1,4 @@
-use gpui::{Bounds, point, px};
+use gpui::{Bounds, ScrollDelta, ScrollEvent, point, px};
 
 use super::*;
 use crate::cli::Choice;
@@ -643,4 +643,35 @@ fn come_into_view_as_you_add_them(cx: &mut TestAppContext) {
         let below = field.bottom() - head.bottom();
         assert!(px(0.) < below && below <= px(70.), "{number}: {below}");
     }
+}
+
+#[gpui::test]
+fn come_into_view_each_time_they_are_asked_for(cx: &mut TestAppContext) {
+    let names: Vec<_> = (1..=9).map(|number| format!("Place {number}")).collect();
+    let mut choices = vec![choice("Ticket", &[])];
+    choices.extend(names.iter().map(|name| choice(name, &["here", "there"])));
+    let library = library(&choices);
+    let text: Vec<_> = choices.iter().map(Choice::placeholder).collect();
+    library
+        .edit_elsewhere(1, None, None, Some(&text.join(" ")))
+        .unwrap();
+    let (_, cx) = open(library, cx);
+    let is_in_view = |cx: &mut VisualTestContext| {
+        let head = cx.debug_bounds("Edit choices").unwrap();
+        cx.debug_bounds("Ticket").unwrap().top() > head.top()
+    };
+
+    press("enter", cx);
+    assert!(is_in_view(cx));
+    let position = cx.debug_bounds("Ticket").unwrap().center();
+    cx.simulate_event(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-90.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert!(!is_in_view(cx));
+    click_on("Copy", cx);
+
+    assert!(is_in_view(cx));
 }

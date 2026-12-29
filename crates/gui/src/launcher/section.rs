@@ -269,7 +269,8 @@ impl Launcher {
     /// Goes to the field of a choice that must be filled in before copying.
     pub(super) fn ask_for(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.stop_changing(window, cx);
-        self.unfold(cx);
+        // The field only asks to be shown when it gets the keyboard, and it may have it.
+        self.show_in_section(name, cx);
         if let Some(entry) = self.section.others.get(name) {
             self.focus_entry(&entry.input, window, cx);
         }
