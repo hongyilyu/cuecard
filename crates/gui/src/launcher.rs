@@ -24,7 +24,7 @@ use gpui::{
 use gpui_base::input::{InputAccessibility, InputEvent, InputState, TextareaState};
 
 use self::{
-    choices::{Picks, fill},
+    choices::{Picks, fill, missing},
     draft::{Content, separates_tags, tag_content, tag_names},
     section::Section,
 };
@@ -269,11 +269,15 @@ impl Launcher {
                 this.edited(Field::Title, event, cx);
             }),
             cx.subscribe(&text, |this, _, event, cx| {
-                if matches!(event, InputEvent::Focus) {
-                    this.section.caret_placed = true;
-                    cx.notify();
+                match event {
+                    InputEvent::Focus => {
+                        this.section.caret_placed = true;
+                        cx.notify();
+                    }
+                    // You may have written a name between braces that were there.
+                    InputEvent::Blur => this.show_picks(cx),
+                    _ => this.edited(Field::Text, event, cx),
                 }
-                this.edited(Field::Text, event, cx);
             }),
             cx.subscribe_in(&tags, window, |this, tags, event, window, cx| {
                 this.edited(Field::Tags, event, cx);
@@ -809,9 +813,6 @@ impl Launcher {
             self.copy_when_found = Some(Which::Selected);
             return;
         }
-        if self.ask_for_missing(window, cx) {
-            return;
-        }
         if self.editing().is_some() {
             self.save_then(Self::copy_saved, window, cx);
         } else if let Some(prompt) = self.selected.and_then(|card| self.prompt(card)) {
@@ -820,12 +821,16 @@ impl Launcher {
     }
 
     fn copy_saved(&mut self, prompt: Prompt, window: &mut Window, cx: &mut Context<Self>) {
-        let picks = self.picks.get(&Card::Saved(prompt.id));
-        let text = fill(
-            &prompt.body,
-            &prompt.choices,
-            picks.unwrap_or(&Picks::new()),
-        );
+        let card = Card::Saved(prompt.id);
+        let picks = self.picks.get(&card).cloned().unwrap_or_default();
+        if let Some(choice) = missing(&prompt.body, &prompt.choices, &picks) {
+            if self.selected != Some(card) {
+                self.pick(card, window, cx);
+            }
+            self.ask_for(&choice.name, window, cx);
+            return;
+        }
+        let text = fill(&prompt.body, &prompt.choices, &picks);
         self.work(
             move |library| library.copy(prompt.id, &text),
             |this, copied, window, cx| match copied {
@@ -923,7 +928,11 @@ impl Launcher {
         if card == Card::New {
             self.remove(card, window, cx);
         } else {
-            self.drafts.remove(&card);
+            let draft = self.drafts.remove(&card);
+            // What you picked may have come with the changes.
+            if draft.is_some_and(|draft| draft.choices.is_some()) {
+                self.picks.remove(&card);
+            }
             self.pick(card, window, cx);
         }
         self.search

@@ -70,9 +70,10 @@ logic, so the MVP needs no separate core crate.
 
 ## Raycast extension
 
-On macOS, Raycast can search the library, filter by tag and copy a prompt. It
-runs the CLI like the desktop app does, so the order and the copy counts are the
-same. It does not write, edit or delete prompts.
+On macOS, Raycast can search the library, filter by tag and copy a prompt. When a
+prompt leaves parts open, a form asks what goes into them. It runs the CLI like the
+desktop app does, so the order and the copy counts are the same. It does not write,
+edit or delete prompts.
 
 ## Post-MVP
 
@@ -90,8 +91,6 @@ suggest additions.
 ### Other planned features
 
 - **Pinning** — Keep selected prompts within reach regardless of copy count.
-- **Choices in Raycast** — Pick the parts a prompt leaves open there too. For now it
-  copies the defaults.
 - **Sync** — Synchronize prompt libraries across devices.
 
 ## Future considerations

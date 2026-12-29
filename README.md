@@ -56,7 +56,7 @@ with Ctrl+C when the window closes. **Copy** always keeps it.
 | --- | --- |
 | Type | Search |
 | ↑ ↓ | Move through the list |
-| ↵ in the search | Copy and dismiss |
+| ↵ in the search or a value | Copy and dismiss |
 | ⌘↵ | Copy and dismiss, from anywhere |
 | ⌘1 to ⌘9 | Copy the prompt with that number in the list and dismiss |
 | ⇥ | Go from the search to the title, then the values you type, then the text |
@@ -90,6 +90,7 @@ defaults again.
 - **Change what you start with** — Point at a choice and click the pin at its top left.
 - **Make one** — Select words in the text and click the sliders at the top right. The
   words become the first choice of a new value. Give it a name and add more choices.
+  For another value, click **Edit choices**, then **New value**.
 - **Change them** — Click **Edit choices**. A new name changes in the text too. Removing
   a value leaves the words you see. **Insert at cursor** puts a value in the text,
   also a second time. You can also type its name in the text, as `{{name}}`.
@@ -116,7 +117,11 @@ Run these again when the `raycast` folder has changed.
 
 Type to search, press ⌘P to list only the prompts with one tag, and press ↵ to
 copy. Search, order and copy counts are the same as in the desktop app. To write
-or change a prompt, use the app.
+or change a prompt, or what there is to pick from, use the app.
+
+When a prompt leaves parts open, ↵ asks for them first. Pick a value from each menu, or
+**Other…** to type one. The finished text is below, and ⌘↵ copies it. To skip that,
+press ⌘↵ in the list. It copies the defaults, and asks only if a value has none.
 
 ## Command line
 
@@ -188,8 +193,8 @@ Names and options are one line each, and a name can't have braces or `=` in it. 
 around anything that isn't the name of a choice are copied as they are. The list and the
 search use the defaults, or the name of a choice that has none.
 
-The desktop app has a [section for picking](#choices). Raycast copies the defaults for
-now, and can't copy a prompt that needs a value.
+The desktop app has a [section for picking](#choices), and
+[Raycast](#raycast-extension) has a form.
 
 ### Where prompts are stored
 

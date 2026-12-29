@@ -11,8 +11,20 @@ export interface Prompt {
   label: string;
   body: string;
   tags: string[];
+  choices: Choice[];
   copy_count: number;
 }
+
+/** A part that a prompt leaves open. Its text says where, as `{{name}}`. */
+export interface Choice {
+  name: string;
+  options: string[];
+  /** One of the options. Only a choice without options has none. */
+  default: string | null;
+}
+
+/** The words for each choice, by its name. */
+export type Words = Record<string, string>;
 
 // Raycast doesn't get the PATH your terminal has. The app comes first because its
 // window uses the command inside it too.
@@ -24,14 +36,32 @@ const PLACES = [
 
 const exec = promisify(execFile);
 
+// The same places as the command finds: from the last `{{` before a `}}`.
+const PLACE = /\{\{(?!\{)((?:(?!\{\{|\}\})[^])*)\}\}/g;
+
 /** Prompts matching `query` that have `tag`, best first. Blank ones match everything. */
 export function list(query: string, tag: string): Promise<Prompt[]> {
   return run("list", "--query", query, "--tags", tag);
 }
 
-/** Puts the prompt on the clipboard and counts the copy. */
-export function copy(id: number): Promise<Prompt> {
-  return run("copy", String(id));
+/** Puts the prompt on the clipboard and counts the copy. Takes the defaults for the rest. */
+export function copy(id: number, words: Words): Promise<Prompt> {
+  const set = Object.entries(words).map(([name, value]) => `--set=${name}=${value}`);
+  return run("copy", String(id), ...set);
+}
+
+/** The choices that the text names. */
+export function openChoices({ body, choices }: Prompt): Choice[] {
+  const names = new Set([...body.matchAll(PLACE)].map(([, name]) => name.trim()));
+  return choices.filter((choice) => names.has(choice.name));
+}
+
+/** The text with the words in it, or else the default or the name of the choice. */
+export function fill({ body, choices }: Prompt, words: Words): string {
+  return body.replace(PLACE, (place, name: string) => {
+    const choice = choices.find((choice) => choice.name === name.trim());
+    return choice ? words[choice.name] || choice.default || choice.name : place;
+  });
 }
 
 async function run<T>(...args: string[]): Promise<T> {

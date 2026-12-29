@@ -11,8 +11,8 @@ pub type Picks = HashMap<String, String>;
 
 impl Choice {
     pub fn picked<'a>(&'a self, picks: &'a Picks) -> Option<&'a str> {
-        let words = picks.get(&self.name).or(self.default.as_ref())?;
-        Some(words)
+        let words = picks.get(&self.name).or(self.default.as_ref());
+        words.map(String::as_str)
     }
 
     /// What the text shows in its place.
@@ -49,25 +49,37 @@ pub fn places<'a>(text: &str, choices: &'a [Choice]) -> Vec<(Range<usize>, &'a C
     places
 }
 
-/// Puts the picked words into the text.
-pub fn fill<'a>(text: &str, choices: &'a [Choice], picks: &'a Picks) -> String {
-    replace(text, choices, |choice| choice.shown(picks))
+/// The first choice that the text names and that has no words yet.
+pub fn missing<'a>(text: &str, choices: &'a [Choice], picks: &Picks) -> Option<&'a Choice> {
+    let mut places = places(text, choices).into_iter();
+    let (_, choice) = places.find(|(_, choice)| choice.picked(picks).is_none())?;
+    Some(choice)
 }
 
-/// Puts `words` wherever the text names a choice.
-pub fn replace<'a>(
+/// Puts the picked words into the text.
+pub fn fill(text: &str, choices: &[Choice], picks: &Picks) -> String {
+    let places = places(text, choices).into_iter();
+    put(
+        text,
+        places.map(|(place, choice)| (place, choice.shown(picks))),
+    )
+    .0
+}
+
+/// Puts words in these places of the text, and says where they are then.
+pub fn put<'a>(
     text: &str,
-    choices: &'a [Choice],
-    words: impl Fn(&'a Choice) -> &'a str,
-) -> String {
-    let mut replaced = String::new();
-    let mut start = 0;
-    for (place, choice) in places(text, choices) {
-        replaced.push_str(&text[start..place.start]);
-        replaced.push_str(words(choice));
+    words: impl IntoIterator<Item = (Range<usize>, &'a str)>,
+) -> (String, Vec<Range<usize>>) {
+    let (mut result, mut places, mut start) = (String::new(), Vec::new(), 0);
+    for (place, words) in words {
+        result.push_str(&text[start..place.start]);
+        places.push(result.len()..result.len() + words.len());
+        result.push_str(words);
         start = place.end;
     }
-    replaced + &text[start..]
+    result.push_str(&text[start..]);
+    (result, places)
 }
 
 /// Shows the picked words in the text, each as one piece, except where one of `carets`

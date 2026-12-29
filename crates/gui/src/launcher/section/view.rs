@@ -13,6 +13,7 @@ use super::{Entry, Launcher, Row};
 use crate::{
     cli::Choice,
     launcher::{
+        accessibility,
         choices::Picks,
         view::{icon_button, pressable, style_field, tooltip},
     },
@@ -21,8 +22,6 @@ use crate::{
 
 /// The widest that the names on the left can get.
 const NAMES: Pixels = px(110.);
-
-type Button = Stateful<Div>;
 
 impl Launcher {
     /// A prompt without choices has no section, so the first one starts elsewhere.
@@ -57,9 +56,6 @@ impl Launcher {
         if !self.has_section() {
             return None;
         }
-        for entry in self.section.entries() {
-            style_field(&entry.input, palette, cx);
-        }
         let used = self.used(cx);
         let picks = self.picks_here();
         let folded = Self::folded(cx);
@@ -91,20 +87,16 @@ impl Launcher {
         let shown: Vec<_> = iter::zip(0.., &self.section.choices)
             .filter(|(at, _)| self.section.rows.is_some() || used[*at])
             .collect();
-        let widest = shown
-            .iter()
-            .map(|(_, it)| self.name_width(&it.name, window));
-        let names = widest.fold(px(0.), Pixels::max).min(NAMES);
-        let rows = rows.children(shown.into_iter().map(|(at, choice)| {
-            match &self.section.rows {
-                Some(rows) => {
-                    // Its own edge, and room for the caret.
-                    let names = names + px(26.);
-                    self.render_row(at, &rows[at], used[at], names, palette, cx)
-                }
-                None => self.render_choice(choice, &picks, names, palette, window, cx),
-            }
-        }));
+        let widths = shown.iter().map(|(_, it)| self.width(&it.name, window));
+        let names = widths.fold(px(0.), Pixels::max).min(NAMES);
+        let rows = rows.children(
+            shown
+                .into_iter()
+                .map(|(at, choice)| match &self.section.rows {
+                    Some(rows) => self.render_row(at, &rows[at], used[at], palette, window, cx),
+                    None => self.render_choice(choice, &picks, names, palette, window, cx),
+                }),
+        );
         Some(section.child(rows))
     }
 
@@ -118,20 +110,15 @@ impl Launcher {
     ) -> impl IntoElement {
         let folded = Self::folded(cx);
         let changing = self.section.rows.is_some();
-        let title = if folded {
-            let used = self.section.choices.iter().zip(used);
-            let picked = used.filter(|(_, used)| **used).map(|(choice, _)| {
-                let picked = choice.picked(picks).map(str::to_owned);
-                picked.unwrap_or_else(|| format!("{}?", choice.name))
-            });
-            picked.collect::<Vec<_>>().join("  ·  ")
-        } else {
-            String::new()
-        };
-        let title = if title.is_empty() {
-            "Choices".to_owned()
-        } else {
-            title
+        let used = self.section.choices.iter().zip(used);
+        let picked = used.filter(|(_, used)| **used).map(|(choice, _)| {
+            let picked = choice.picked(picks).map(str::to_owned);
+            picked.unwrap_or_else(|| format!("{}?", choice.name))
+        });
+        let picked = picked.collect::<Vec<_>>().join("  ·  ");
+        let title = match folded && !picked.is_empty() {
+            true => picked,
+            false => "Choices".to_owned(),
         };
         let turn = Transformation::rotate(percentage(if folded { 0. } else { 0.25 }));
         let small = |id: &'static str, label: &'static str| {
@@ -154,6 +141,7 @@ impl Launcher {
             .gap(px(2.))
             .child(
                 pressable("fold", "Choices")
+                    .aria_label(title.clone())
                     .aria_expanded(!folded)
                     .flex_1()
                     .min_w_0()
@@ -172,9 +160,9 @@ impl Launcher {
                             .with_transformation(turn),
                     )
                     .child(div().min_w_0().truncate().child(title))
-                    .on_click(cx.listener(|this, _, _, cx| match Self::folded(cx) {
+                    .on_click(cx.listener(|this, _, window, cx| match Self::folded(cx) {
                         true => this.unfold(cx),
-                        false => this.fold(cx),
+                        false => this.fold(window, cx),
                     })),
             )
             .when(changing, |head| {
@@ -195,9 +183,10 @@ impl Launcher {
             })
     }
 
-    fn name_width(&self, name: &str, window: &Window) -> Pixels {
+    /// How wide these words are in the section.
+    fn width(&self, words: &str, window: &Window) -> Pixels {
         let run = TextRun {
-            len: name.len(),
+            len: words.len(),
             font: font(self.font.clone()),
             color: Default::default(),
             background_color: None,
@@ -205,7 +194,7 @@ impl Launcher {
             strikethrough: None,
         };
         let text = window.text_system();
-        let line = text.shape_line(name.to_owned().into(), px(13.), &[run], None);
+        let line = text.shape_line(words.to_owned().into(), px(13.), &[run], None);
         line.width.ceil()
     }
 
@@ -252,12 +241,12 @@ impl Launcher {
                     .gap_y(px(4.))
                     .children(choice.options.iter().map(|option| {
                         let on = picked == Some(option);
-                        self.render_option(choice, option, on, palette, cx)
+                        self.render_option(choice, option, on, palette, window, cx)
                     }))
                     .child(match other {
                         Some(other) => {
                             let used = !other.words.is_empty();
-                            field(other, px(150.), px(8.), palette, cx)
+                            field(other, name.clone(), px(150.), px(8.), palette, cx)
                                 .when(used, |field| field.bg(palette.highlight))
                                 .into_any_element()
                         }
@@ -281,6 +270,7 @@ impl Launcher {
         option: &str,
         on: bool,
         palette: Palette,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let default = choice.default.as_deref() == Some(option);
@@ -296,7 +286,7 @@ impl Launcher {
         let pick = option_button(ElementId::Name(id("option")), words.clone(), on, palette)
             .aria_toggled(on.into())
             // Words that may not fit.
-            .when(words.chars().count() > 40, |pick| {
+            .when(self.width(option, window) > px(300.), |pick| {
                 pick.tooltip(tooltip(words, palette))
             })
             .on_click(on_click(Self::pick_option));
@@ -334,12 +324,12 @@ impl Launcher {
         at: usize,
         row: &Row,
         used: bool,
-        names: Pixels,
         palette: Palette,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let name = &self.section.choices[at].name;
-        let accepted = row.name.words == *name || row.name.input.read(cx).value().trim() == name;
+        let accepted = row.name.input.read(cx).value().trim() == name;
         let place = match self.section.caret_placed {
             true => "Insert at cursor",
             false => "Insert at end",
@@ -364,9 +354,13 @@ impl Launcher {
             .flex()
             .items_start()
             .gap(px(8.))
+            .rounded(px(6.))
+            .when(self.is_selected_in_text(name, window, cx), |row| {
+                row.bg(palette.hover)
+            })
             .child(
-                field(&row.name, names, px(8.), palette, cx)
-                    .max_w(names)
+                field(&row.name, "Name", NAMES, px(8.), palette, cx)
+                    .max_w(NAMES)
                     .flex_none()
                     .bg(transparent_black())
                     .border_1()
@@ -389,11 +383,19 @@ impl Launcher {
                             .absolute()
                             .right_0()
                             .top_0();
-                        field(entry, px(54.), px(20.), palette, cx).child(remove.on_click(
-                            cx.listener(move |this, _, window, cx| {
+                        field(
+                            entry,
+                            format!("Choice {} of {name}", option + 1),
+                            px(54.),
+                            px(20.),
+                            palette,
+                            cx,
+                        )
+                        .child(remove.on_click(cx.listener(
+                            move |this, _, window, cx| {
                                 this.remove_option(at, option, window, cx);
-                            }),
-                        ))
+                            },
+                        )))
                     }))
                     .child(
                         option_button(("add", at), "+ Add".into(), false, palette).on_click(
@@ -507,20 +509,6 @@ impl Launcher {
                 )
             })
     }
-
-    /// Shows where to change a value that was clicked in the text.
-    fn show_in_section(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.unfold(cx);
-        let Some(at) = self.section.choices.iter().position(|it| it.name == name) else {
-            return;
-        };
-        let row = match self.section.rows {
-            Some(_) => at,
-            // Only those in the text have one.
-            None => self.used(cx)[..at].iter().filter(|used| **used).count(),
-        };
-        self.section.scroll.scroll_to_item(row);
-    }
 }
 
 fn option_button(
@@ -528,7 +516,7 @@ fn option_button(
     words: SharedString,
     on: bool,
     palette: Palette,
-) -> Button {
+) -> Stateful<Div> {
     pressable(id, words.clone())
         .h(px(24.))
         .max_w_full()
@@ -548,8 +536,21 @@ fn option_button(
 }
 
 /// A field as wide as what is in it, with this much space after that.
-fn field(entry: &Entry, least: Pixels, after: Pixels, palette: Palette, cx: &App) -> Div {
+fn field(
+    entry: &Entry,
+    label: impl Into<SharedString>,
+    least: Pixels,
+    after: Pixels,
+    palette: Palette,
+    cx: &mut App,
+) -> Div {
+    let label = label.into();
+    style_field(&entry.input, palette, cx);
+    entry.input.update(cx, |input, _| {
+        input.set_accessibility(accessibility(Role::TextInput, label.clone()));
+    });
     div()
+        .debug_selector(|| label.to_string())
         .relative()
         .h(px(24.))
         .min_w(least)

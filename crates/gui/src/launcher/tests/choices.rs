@@ -193,12 +193,12 @@ fn come_from_the_words_selected_in_the_text(cx: &mut TestAppContext) {
 #[gpui::test]
 fn can_not_come_from_several_lines_or_another_choice(cx: &mut TestAppContext) {
     let library = library(&[choice("Where", &["this repo"])]);
-    let text = format!("{TEXT}\nSay why.");
+    let text = format!("{TEXT}\nSay\twhy.");
     library.edit_elsewhere(1, None, None, Some(&text)).unwrap();
     let (launcher, cx) = open(library, cx);
 
     click_on("Edit choices", cx);
-    for place in [5..15, 30..42] {
+    for place in [5..15, 30..42, 39..46] {
         select(&launcher, place, cx);
         click_on("New value", cx);
         assert!(failure(&launcher, cx).is_some());
@@ -234,11 +234,10 @@ fn follow_a_new_name_in_the_text(cx: &mut TestAppContext) {
     select(&launcher, 3..3, cx);
     click_on("Edit choices", cx);
     press("primary-f tab tab", cx);
-    // On the way there is a name that is taken, and one that can't be used.
-    for (typed, name) in [("Ticket", "Ticke"), ("=", "Ticke")] {
-        cx.simulate_input(typed);
-        let used = launcher.read_with(cx, |it, _| it.section.choices[0].name.clone());
-        assert_eq!(used, name);
+    for unusable in ["Ticket", "Where="] {
+        press("primary-a", cx);
+        cx.simulate_input(unusable);
+        assert!(failure(&launcher, cx).is_some(), "{unusable}");
     }
     press("primary-a", cx);
     cx.simulate_input("Place");
@@ -293,7 +292,7 @@ fn leave_the_words_you_see_when_removed(cx: &mut TestAppContext) {
         "Find bugs in the open PR for [Ticket]."
     );
     click_on("Remove Ticket, but leave its words in the text", cx);
-    // The keyboard is in the text now that its field is gone.
+    select(&launcher, 0..0, cx);
     press("primary-z", cx);
     assert_eq!(shown(&launcher, cx), "Find bugs in the open PR for Ticket.");
     press("primary-s", cx);
@@ -414,4 +413,162 @@ fn move_the_keyboard_from_one_field_to_the_next(cx: &mut TestAppContext) {
 
     let text = "Find bugs in there for AB-12.";
     assert_eq!(library.copied(), [(1, text.into())]);
+}
+
+#[gpui::test]
+fn leave_other_braces_alone_when_a_new_name_passes_theirs(cx: &mut TestAppContext) {
+    let library = only_where();
+    let text = "Use {{Where}} and {{ Where }} to render {{P}}.";
+    library.edit_elsewhere(1, None, None, Some(text)).unwrap();
+    let (launcher, cx) = open(library.clone(), cx);
+    select(&launcher, 14..14, cx);
+
+    click_on("Edit choices", cx);
+    press("primary-f tab tab primary-a", cx);
+    cx.simulate_input("Place");
+    let caret = launcher.read_with(cx, |it, cx| it.text.read(cx).selected_range());
+    assert_eq!(caret, 14..14, "after the first one, which is as long");
+    press("primary-s", cx);
+
+    let text = "Use {{Place}} and {{Place}} to render {{P}}.";
+    assert_eq!(saved(&library).body, text);
+}
+
+#[gpui::test]
+fn forget_a_pick_that_came_with_dropped_changes(cx: &mut TestAppContext) {
+    let library = only_where();
+    let (launcher, cx) = open(library.clone(), cx);
+    click_on("the open PR", cx);
+
+    click_on("Edit choices", cx);
+    press("tab tab tab tab primary-a", cx);
+    cx.simulate_input("an old project");
+    assert_eq!(
+        shown(&launcher, cx),
+        "Find bugs in [an old project] for {{Ticket}}."
+    );
+    press("escape enter", cx);
+
+    let text = "Find bugs in this repo for {{Ticket}}.";
+    assert_eq!(library.copied(), [(1, text.into())]);
+}
+
+#[gpui::test]
+fn keep_your_pick_when_another_starts_with_its_words(cx: &mut TestAppContext) {
+    let (launcher, cx) = open(only_where(), cx);
+    click_on("the open PR", cx);
+
+    click_on("Edit choices", cx);
+    click_on("+ Add", cx);
+    cx.simulate_input("the open PR and its tests");
+
+    assert_eq!(
+        shown(&launcher, cx),
+        "Find bugs in [the open PR] for {{Ticket}}."
+    );
+}
+
+#[gpui::test]
+fn added_elsewhere_are_asked_for_too(cx: &mut TestAppContext) {
+    let library = only_where();
+    let (launcher, cx) = open(library.clone(), cx);
+
+    press("tab !", cx);
+    library
+        .edit(
+            1,
+            &Draft {
+                choices: Some(vec![choice("Where", &["this repo"]), choice("Ticket", &[])]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    press("primary-enter", cx);
+
+    assert_eq!(library.copied(), []);
+    assert_eq!(
+        failure(&launcher, cx).as_deref(),
+        Some("Fill in “Ticket” first")
+    );
+    cx.simulate_input("AB-12");
+    press("enter", cx);
+    let text = "Find bugs in this repo for AB-12.";
+    assert_eq!(library.copied(), [(1, text.into())]);
+}
+
+#[gpui::test]
+fn leave_the_keyboard_working_when_their_field_goes(cx: &mut TestAppContext) {
+    for button in ["Choices", "Edit choices"] {
+        let library = where_and_ticket();
+        let (_, cx) = open(library.clone(), cx);
+        press("enter", cx);
+        cx.simulate_input("AB-12");
+
+        click_on(button, cx);
+        press("primary-enter", cx);
+
+        assert_eq!(library.copied().len(), 1, "{button}");
+    }
+}
+
+#[gpui::test]
+fn that_the_text_does_not_name_are_skipped_by_tab(cx: &mut TestAppContext) {
+    let library = library(&[choice("Branch", &[])]);
+    let (launcher, cx) = open(library, cx);
+
+    press("tab tab", cx);
+    cx.simulate_input("Quickly: ");
+
+    assert_eq!(page(&launcher, cx).1, format!("Quickly: {TEXT}"));
+}
+
+#[gpui::test]
+fn come_into_view_when_asked_for(cx: &mut TestAppContext) {
+    let names: Vec<_> = (1..=9).map(|number| format!("Place {number}")).collect();
+    let places = names.iter().map(|name| choice(name, &["here"]));
+    let library = library(&places.chain([choice("Ticket", &[])]).collect::<Vec<_>>());
+    let text = names.iter().map(|name| format!("{{{{{name}}}}} "));
+    let text = text.collect::<String>() + "{{Ticket}}";
+    library.edit_elsewhere(1, None, None, Some(&text)).unwrap();
+    let (_, cx) = open(library, cx);
+
+    press("enter", cx);
+
+    let head = cx.debug_bounds("Edit choices").unwrap();
+    let field = cx.debug_bounds("Ticket").unwrap();
+    assert!(
+        field.bottom() < head.bottom() + px(210.),
+        "it is out of view"
+    );
+}
+
+#[gpui::test]
+fn that_are_gone_do_not_come_back_with_undo(cx: &mut TestAppContext) {
+    let (launcher, cx) = open(only_where(), cx);
+    select(&launcher, 13..22, cx);
+    press("backspace", cx);
+
+    click_on("Edit choices", cx);
+    click_on("Remove Where, but leave its words in the text", cx);
+    select(&launcher, 0..0, cx);
+    press("primary-z", cx);
+
+    assert_eq!(shown(&launcher, cx), "Find bugs in  for {{Ticket}}.");
+}
+
+#[gpui::test]
+fn take_a_name_written_between_braces_that_were_there(cx: &mut TestAppContext) {
+    let library = only_where();
+    library
+        .edit_elsewhere(1, None, None, Some("In {{}}."))
+        .unwrap();
+    let (launcher, cx) = open(library, cx);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+
+    select(&launcher, 5..5, cx);
+    cx.simulate_input("Where");
+    press("right right right primary-f", cx);
+
+    assert_eq!(shown(&launcher, cx), "In [this repo].");
 }

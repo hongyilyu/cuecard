@@ -3,17 +3,17 @@
 
 mod view;
 
-use std::{collections::HashMap, iter, ops::Range, slice};
+use std::{collections::HashMap, iter, mem, ops::Range, slice};
 
 use gpui::{
-    App, AppContext, ClipboardItem, Context, Entity, EntityId, Focusable, Global, Role,
-    ScrollHandle, Subscription, Window,
+    App, AppContext, ClipboardItem, Context, Entity, EntityId, Focusable, Global, ScrollHandle,
+    Subscription, Window,
 };
 use gpui_base::input::{InputEvent, InputState};
 
 use super::{
-    Card, EditText, EditTitle, Launcher, NextValue, PreviousValue, accessibility,
-    choices::{Picks, content, fill, places, replace},
+    Card, EditText, EditTitle, Launcher, NextValue, PreviousValue,
+    choices::{Picks, content, fill, places, put},
 };
 use crate::cli::Choice;
 
@@ -24,7 +24,7 @@ impl Global for Folded {}
 
 #[derive(Default)]
 pub struct Section {
-    /// What the section shows, like the title and text fields have theirs.
+    /// The choices as you see them, saved or not.
     pub choices: Vec<Choice>,
     /// Fields for words that aren't among the options, by the name of the choice.
     others: HashMap<String, Entry>,
@@ -40,6 +40,17 @@ struct Row {
     options: Vec<Entry>,
     /// The field with the option that is the default.
     default: Option<EntityId>,
+    renaming: Option<Renaming>,
+}
+
+/// A new name is used as you type it. On the way it can be one that the text has in braces
+/// for another reason, so every step starts from the text as it was.
+struct Renaming {
+    before: String,
+    /// Where that named the choice.
+    places: Vec<Range<usize>>,
+    after: String,
+    places_after: Vec<Range<usize>>,
 }
 
 /// A field in the section.
@@ -48,12 +59,6 @@ struct Entry {
     /// What it last held, without the blank space around it.
     words: String,
     _subscription: Subscription,
-}
-
-impl Entry {
-    fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
-        self.input.focus_handle(cx).is_focused(window)
-    }
 }
 
 impl Row {
@@ -79,23 +84,28 @@ impl Row {
     }
 }
 
-impl Section {
-    fn entries(&self) -> Vec<&Entry> {
-        match &self.rows {
-            Some(rows) => rows.iter().flat_map(Row::entries).collect(),
-            None => {
-                let others = self.choices.iter();
-                others.filter_map(|it| self.others.get(&it.name)).collect()
-            }
-        }
-    }
-}
-
 impl Launcher {
     /// What you picked for the selected prompt.
     fn picks_here(&self) -> Picks {
         let picks = self.selected.and_then(|card| self.picks.get(&card));
         picks.cloned().unwrap_or_default()
+    }
+
+    /// The fields on screen, top to bottom.
+    fn entries(&self, cx: &App) -> Vec<&Entry> {
+        if Self::folded(cx) {
+            return Vec::new();
+        }
+        match &self.section.rows {
+            Some(rows) => rows.iter().flat_map(Row::entries).collect(),
+            None => {
+                let choices = iter::zip(&self.section.choices, self.used(cx));
+                let shown = choices.filter(|(_, used)| *used);
+                shown
+                    .filter_map(|(it, _)| self.section.others.get(&it.name))
+                    .collect()
+            }
+        }
     }
 
     /// Which choices the text names.
@@ -121,7 +131,6 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let had_keyboard = self.entry_with_keyboard(window, cx).is_some();
         self.section = Section {
             choices,
             caret_placed: self.text.focus_handle(cx).is_focused(window),
@@ -129,7 +138,18 @@ impl Launcher {
         };
         self.add_others(window, cx);
         self.show_picks(cx);
-        if had_keyboard {
+        self.keep_keyboard(window, cx);
+    }
+
+    /// Call when fields went away. Keys go nowhere when the one that had the keyboard did.
+    fn keep_keyboard(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let fields = [&self.search, &self.title, &self.tags];
+        let has_keyboard = fields
+            .iter()
+            .any(|it| it.focus_handle(cx).is_focused(window))
+            || self.text.focus_handle(cx).is_focused(window)
+            || self.entry_with_keyboard(window, cx).is_some();
+        if !has_keyboard {
             self.search
                 .update(cx, |search, cx| search.focus(window, cx));
         }
@@ -157,23 +177,20 @@ impl Launcher {
             true => "Type a value",
             false => "Something else",
         };
-        let entry = Self::entry(words, choice.name.clone(), placeholder, window, cx);
+        let entry = Self::entry(words, placeholder, window, cx);
         self.section.others.insert(choice.name.clone(), entry);
     }
 
     fn entry(
         words: &str,
-        label: String,
         placeholder: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entry {
         let input = cx.new(|cx| {
-            let mut input = InputState::new(window, cx)
+            InputState::new(window, cx)
                 .default_value(words.to_owned())
-                .placeholder(placeholder);
-            input.set_accessibility(accessibility(Role::TextInput, label));
-            input
+                .placeholder(placeholder)
         });
         Entry {
             words: words.to_owned(),
@@ -221,11 +238,8 @@ impl Launcher {
     }
 
     fn close_other(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let other = self.section.others.remove(name);
-        if other.is_some_and(|other| other.has_keyboard(window, cx)) {
-            self.search
-                .update(cx, |search, cx| search.focus(window, cx));
-        }
+        self.section.others.remove(name);
+        self.keep_keyboard(window, cx);
     }
 
     fn write_other(&mut self, choice: &Choice, window: &mut Window, cx: &mut Context<Self>) {
@@ -251,29 +265,37 @@ impl Launcher {
         self.change(|draft| draft.choices = Some(choices), cx);
     }
 
-    /// Goes to the first field that must be filled in before copying, if there is one.
-    pub(super) fn ask_for_missing(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let picks = self.picks_here();
-        let text = self.text.read(cx).value();
-        let missing = places(&text, &self.section.choices)
-            .into_iter()
-            .find(|(_, choice)| choice.picked(&picks).is_none());
-        let Some(name) = missing.map(|(_, choice)| choice.name.clone()) else {
-            return false;
-        };
+    /// Goes to the field of a choice that must be filled in before copying.
+    pub(super) fn ask_for(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.stop_changing(window, cx);
-        self.unfold(cx);
-        self.focus_entry(&self.section.others[&name].input, window, cx);
+        self.show_in_section(name, cx);
+        if let Some(entry) = self.section.others.get(name) {
+            self.focus_entry(&entry.input, window, cx);
+        }
         self.failure = Some(format!("Fill in “{name}” first"));
-        true
+    }
+
+    /// Shows the row where you pick or change a value.
+    fn show_in_section(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.unfold(cx);
+        let Some(at) = self.section.choices.iter().position(|it| it.name == name) else {
+            return;
+        };
+        let row = match self.section.rows {
+            Some(_) => at,
+            // Only those in the text have one.
+            None => self.used(cx)[..at].iter().filter(|used| **used).count(),
+        };
+        self.section.scroll.scroll_to_item(row);
     }
 
     fn folded(cx: &App) -> bool {
         cx.has_global::<Folded>()
     }
 
-    fn fold(&mut self, cx: &mut Context<Self>) {
+    fn fold(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.set_global(Folded);
+        self.keep_keyboard(window, cx);
         cx.notify();
     }
 
@@ -299,12 +321,7 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) {
         let next = self.entry_with_keyboard(window, cx).map_or(0, |at| at + 1);
-        match self
-            .section
-            .entries()
-            .get(next)
-            .filter(|_| !Self::folded(cx))
-        {
+        match self.entries(cx).get(next) {
             Some(entry) => self.focus_entry(&entry.input, window, cx),
             None => self.edit_text(&EditText, window, cx),
         }
@@ -317,7 +334,7 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) {
         let at = self.entry_with_keyboard(window, cx);
-        match at.and_then(|at| self.section.entries().into_iter().nth(at.checked_sub(1)?)) {
+        match at.and_then(|at| self.entries(cx).into_iter().nth(at.checked_sub(1)?)) {
             Some(entry) => self.focus_entry(&entry.input, window, cx),
             None => self.edit_title(&EditTitle, window, cx),
         }
@@ -329,47 +346,32 @@ impl Launcher {
     }
 
     fn entry_with_keyboard(&self, window: &Window, cx: &App) -> Option<usize> {
-        let mut entries = self.section.entries().into_iter();
-        entries.position(|entry| entry.has_keyboard(window, cx))
+        let mut entries = self.entries(cx).into_iter();
+        entries.position(|entry| entry.input.focus_handle(cx).is_focused(window))
     }
 
     /// Turns the choices into fields to change them in.
     fn start_changing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rows = self.section.choices.clone().into_iter().map(|choice| {
-            let options: Vec<_> = iter::zip(1.., &choice.options)
-                .map(|(number, option)| {
-                    Self::option_entry(option, number, &choice.name, window, cx)
-                })
+            let options = choice.options.iter();
+            let options: Vec<_> = options
+                .map(|option| Self::entry(option, "Choice", window, cx))
                 .collect();
             let default = options
                 .iter()
                 .find(|entry| Some(&entry.words) == choice.default.as_ref())
                 .map(|entry| entry.input.entity_id());
             Row {
-                name: Self::entry(&choice.name, "Name".into(), "Name", window, cx),
+                name: Self::entry(&choice.name, "Name", window, cx),
                 options,
                 default,
+                renaming: None,
             }
         });
         self.section.rows = Some(rows.collect());
         self.section.others.clear();
         self.unfold(cx);
-    }
-
-    fn option_entry(
-        option: &str,
-        number: usize,
-        name: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entry {
-        Self::entry(
-            option,
-            format!("Choice {number} of {name}"),
-            "Choice",
-            window,
-            cx,
-        )
+        self.keep_keyboard(window, cx);
     }
 
     fn stop_changing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -411,7 +413,7 @@ impl Launcher {
             (InputEvent::PressEnter { .. }, _) => self.add_option(at, window, cx),
             (InputEvent::Change, None) => self.rename(at, words, window, cx),
             (InputEvent::Change, Some(option)) => {
-                let old = std::mem::replace(&mut rows[at].options[option].words, words.clone());
+                let old = mem::replace(&mut rows[at].options[option].words, words.clone());
                 self.option_changed(at, &old, Some(words), cx);
             }
             _ => {}
@@ -431,62 +433,84 @@ impl Launcher {
         };
         let choice = &mut self.section.choices[at];
         (choice.options, choice.default) = row.options();
+        // Another field may say the same, as when you start from the words of an option.
+        let gone = !choice.options.iter().any(|option| option == old);
         let name = choice.name.clone();
-        if self.picks_here().get(&name).is_some_and(|pick| pick == old) {
+        if gone && self.picks_here().get(&name).is_some_and(|it| it == old) {
             self.fill_in(&name, new, cx);
         }
         self.choices_changed(cx);
     }
 
-    /// A name you are still typing, or that is taken, waits until it can be used.
+    /// A name that can't be used waits until you have changed it.
     fn rename(&mut self, at: usize, name: String, window: &mut Window, cx: &mut Context<Self>) {
-        let taken = self
-            .section
-            .choices
-            .iter()
-            .any(|choice| choice.name == name);
-        if name.is_empty() || name.contains(['{', '}', '=']) || taken {
-            cx.notify();
+        self.failure = None;
+        cx.notify();
+        let old = self.section.choices[at].clone();
+        if name.is_empty() || name == old.name {
             return;
         }
-        let old = self.section.choices[at].clone();
+        if self.section.choices.iter().any(|it| it.name == name) {
+            self.failure = Some(format!("There is already a “{name}”"));
+            return;
+        }
+        if name.contains(['{', '}', '=']) {
+            self.failure = Some("Names can’t have { } or = in them".into());
+            return;
+        }
         self.section.choices[at].name = name.clone();
         if let Some(words) = self.picks_here().remove(&old.name) {
             self.fill_in(&old.name, None, cx);
             self.fill_in(&name, Some(words), cx);
         }
+        let text = self.text.read(cx).value().to_string();
+        let row = self.section.rows.as_mut().and_then(|rows| rows.get_mut(at));
+        let renaming = row.and_then(|row| row.renaming.take());
+        let mut renaming = renaming.filter(|it| it.after == text).unwrap_or_else(|| {
+            let places = places(&text, slice::from_ref(&old)).into_iter();
+            let places: Vec<_> = places.map(|(place, _)| place).collect();
+            Renaming {
+                before: text.clone(),
+                places_after: places.clone(),
+                places,
+                after: text,
+            }
+        });
         let placeholder = self.section.choices[at].placeholder();
-        self.replace_in_text(&old, &placeholder, window, cx);
+        let words = renaming.places.iter().map(|it| (it.clone(), &*placeholder));
+        let (after, places_after) = put(&renaming.before, words);
+        self.set_text(&after, &renaming.places_after, &places_after, window, cx);
+        renaming.after = after;
+        renaming.places_after = places_after;
+        if let Some(rows) = &mut self.section.rows {
+            rows[at].renaming = Some(renaming);
+        }
         self.choices_changed(cx);
     }
 
-    /// Puts `words` wherever the text names the choice. Undo in the text starts over
-    /// from there: going back would bring a name into it that no choice has.
-    fn replace_in_text<'a>(
+    /// Replaces the text after changing words in it, with the caret where it was. Undo in the
+    /// text starts over: going back would bring a name into it that no choice has.
+    fn set_text(
         &mut self,
-        choice: &'a Choice,
-        words: &'a str,
+        text: &str,
+        places: &[Range<usize>],
+        places_after: &[Range<usize>],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let text = self.text.read(cx).value();
-        let places = places(&text, slice::from_ref(choice));
-        if places.is_empty() {
-            return;
-        }
-        let replaced = replace(&text, slice::from_ref(choice), |_| words);
         let moved = |at: usize| {
-            let before = places.iter().filter(|(place, _)| place.end <= at);
-            before.fold(at, |at, (place, _)| at + words.len() - place.len())
+            let mut before = iter::zip(places, places_after).rev();
+            let last = before.find(|(place, _)| place.end <= at);
+            last.map_or(at, |(place, after)| at - place.end + after.end)
         };
         self.text.update(cx, |field, cx| {
             let Range { start, end } = field.selected_range();
             let scroll = field.scroll_offset();
-            field.set_value(replaced.clone(), window, cx);
+            field.set_value(text.to_owned(), window, cx);
             field.set_selected_range(moved(start)..moved(end), cx);
             field.set_scroll_offset(scroll, cx);
         });
-        self.change(|draft| draft.text = Some(replaced), cx);
+        self.change(|draft| draft.text = Some(text.to_owned()), cx);
     }
 
     /// Removes the choice. The words you see stay in the text.
@@ -494,23 +518,25 @@ impl Launcher {
         let Some(rows) = &mut self.section.rows else {
             return;
         };
-        let row = rows.remove(at);
+        rows.remove(at);
         let choice = self.section.choices.remove(at);
         let picks = self.picks_here();
-        self.replace_in_text(&choice, choice.shown(&picks), window, cx);
+        let text = self.text.read(cx).value();
+        let places = places(&text, slice::from_ref(&choice)).into_iter();
+        let places: Vec<_> = places.map(|(place, _)| place).collect();
+        let words = places.iter().map(|it| (it.clone(), choice.shown(&picks)));
+        let (text, places_after) = put(&text, words);
+        self.set_text(&text, &places, &places_after, window, cx);
         self.fill_in(&choice.name, None, cx);
         self.choices_changed(cx);
-        if row.entries().any(|entry| entry.has_keyboard(window, cx)) {
-            self.edit_text(&EditText, window, cx);
-        }
+        self.keep_keyboard(window, cx);
     }
 
     fn add_option(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(rows) = &mut self.section.rows else {
             return;
         };
-        let name = &self.section.choices[at].name;
-        let entry = Self::option_entry("", rows[at].options.len() + 1, name, window, cx);
+        let entry = Self::entry("", "Choice", window, cx);
         let input = entry.input.clone();
         rows[at].options.push(entry);
         self.focus_entry(&input, window, cx);
@@ -529,9 +555,7 @@ impl Launcher {
         };
         let removed = rows[at].options.remove(option);
         self.option_changed(at, &removed.words, None, cx);
-        if removed.has_keyboard(window, cx) {
-            self.edit_text(&EditText, window, cx);
-        }
+        self.keep_keyboard(window, cx);
     }
 
     /// Makes a choice out of the words selected in the text, or an empty one.
@@ -549,8 +573,10 @@ impl Launcher {
             .tokens()
             .iter()
             .any(|it| it.range().start < place.end && place.start < it.range().end);
-        if !words.is_empty() && (has_value || words.contains(['\n', '\r'])) {
-            self.failure = Some("Select words on one line, without a value in them".into());
+        // What the command accepts as an option.
+        let breaks = |letter: char| letter.is_control() || "\u{2028}\u{2029}".contains(letter);
+        if !words.is_empty() && (has_value || words.contains(breaks)) {
+            self.failure = Some("Select words on one line, without tabs or a value in them".into());
             cx.notify();
             return;
         }
