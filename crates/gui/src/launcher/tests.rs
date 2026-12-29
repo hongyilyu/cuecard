@@ -12,8 +12,8 @@ use gpui::{
 
 use super::*;
 
-/// Keeps prompts in memory, in the order they were given. Search is a plain
-/// "contains", since the ranking belongs to the `cuecard` command.
+/// Keeps prompts in memory, in the order they were given. Search is a plain "contains"
+/// and a copy a plain "replace", since the real ones belong to the `cuecard` command.
 #[derive(Default)]
 struct FakeLibrary {
     prompts: Mutex<Vec<Prompt>>,
@@ -139,9 +139,13 @@ impl Library for FakeLibrary {
         Ok(deleted)
     }
 
-    fn copy(&self, id: i64, text: &str) -> Result<Prompt, Error> {
-        let copied = self.change(id, |prompt| prompt.copy_count += 1)?;
-        self.copied.lock().unwrap().push((id, text.into()));
+    fn copy(&self, prompt: &Prompt, picks: &Picks) -> Result<Prompt, Error> {
+        let copied = self.change(prompt.id, |prompt| prompt.copy_count += 1)?;
+        let mut text = prompt.body.clone();
+        for choice in &prompt.choices {
+            text = text.replace(&choice.placeholder(), choice.shown(picks));
+        }
+        self.copied.lock().unwrap().push((prompt.id, text));
         Ok(copied)
     }
 }

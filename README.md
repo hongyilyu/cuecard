@@ -146,7 +146,7 @@ Commands never ask for input. `list` prints a JSON array and the others print
 one prompt:
 
 ```json
-{"id":1,"title":null,"label":"Find bugs.","body":"Find bugs.\nBe brief.","tags":["review"],"choices":[],"copy_count":0}
+{"id":1,"title":null,"label":"Find bugs.","body":"Find bugs.\nBe brief.","parts":[{"text":"Find bugs.\nBe brief."}],"tags":["review"],"choices":[],"copy_count":0}
 ```
 
 Failures print `{"error":{"code":"…","message":"…"}}` to standard error and exit
@@ -184,6 +184,14 @@ cuecard copy 7 --set "Ticket=AB-12"                          # …in this repo f
 cuecard copy 7 --set "Ticket=AB-12" --set "Where=the docs"   # …in the docs for AB-12.
 cuecard edit 7 --choices '[]'                                # removes the choices
 ```
+
+To fill in a draft without saving it, give `copy` its choices too, as in
+`cuecard copy 7 --stdin --choices '[…]' --set "Ticket=AB-12" < draft.md`. Without
+`--choices`, a draft is copied as it is.
+
+In the output, `parts` is the text in pieces. Each is `{"text":"…"}`, or
+`{"choice":"Where"}` where the value of that choice goes. With those you can show a
+prompt with other values, without looking for the braces yourself.
 
 A copy uses the first option unless you `--set` another value, which doesn't have to be
 one of the options. To start with a different option, name it in `"default"`. A choice
@@ -233,7 +241,9 @@ something else or log out.
 | `cuecard-gui` | [cuecard-gui](crates/gui) | GPUI window, keyboard navigation, selection, and in-memory drafts |
 
 The desktop app and the [Raycast extension](raycast) invoke the CLI as a
-subprocess. Only the CLI accesses the database.
+subprocess. Only the CLI accesses the database, and only the CLI puts the values you
+pick into the text it copies. The desktop app takes the function that finds each
+`{{name}}` from the CLI's crate, to show your picks while you type.
 
 ## Development checks
 

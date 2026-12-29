@@ -87,11 +87,16 @@ enum Command {
         /// The prompt's ID, as shown by `list`
         id: i64,
         /// Use this value for {{name}}, instead of the default. Can be repeated
-        #[arg(long, value_name = "NAME=VALUE")]
+        #[arg(long, value_name = "NAME=VALUE", allow_hyphen_values = true)]
         set: Vec<Pick>,
-        /// Copy the text on standard input as it is, without saving it
-        #[arg(long, conflicts_with = "set")]
+        /// Copy the text on standard input instead, without saving it
+        #[arg(long)]
         stdin: bool,
+        /// What to pick for each {{name}} in that text, written as for `add`
+        ///
+        /// Without it, that text is copied as it is.
+        #[arg(long, value_name = "JSON", requires = "stdin")]
+        choices: Option<Choices>,
     },
     /// Serve the clipboard until something else is copied
     #[cfg(target_os = "linux")]
@@ -163,9 +168,18 @@ fn run(command: Command) -> Result<(), Error> {
             )?)
         }
         Command::Delete { id } => print(&open_library()?.delete(id)?),
-        Command::Copy { id, set, stdin } => {
+        Command::Copy {
+            id,
+            set,
+            stdin,
+            choices,
+        } => {
             let draft = stdin.then(read_stdin).transpose()?;
-            let text = draft.as_deref().map_or(Text::Saved(&set), Text::Draft);
+            let choices = choices.unwrap_or_default();
+            let text = match &draft {
+                Some(draft) => Text::Draft(draft, &choices, &set),
+                None => Text::Saved(&set),
+            };
             print(&open_library()?.copy(id, text, clipboard::set_text)?)
         }
         #[cfg(target_os = "linux")]

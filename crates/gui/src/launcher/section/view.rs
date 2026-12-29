@@ -11,10 +11,9 @@ use gpui_base::input::{self, InlineTokenClickEvent, Input, Textarea};
 
 use super::{Entry, Launcher, Row};
 use crate::{
-    cli::Choice,
+    cli::{Choice, Picks},
     launcher::{
         accessibility,
-        choices::Picks,
         view::{icon_button, pressable, style_field, tooltip},
     },
     theme::{CHEVRON, CHOICES, CROSS, INSERT, PIN, Palette},

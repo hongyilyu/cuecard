@@ -1301,6 +1301,7 @@ dependencies = [
 name = "cuecard-gui"
 version = "0.1.0"
 dependencies = [
+ "cuecard-cli",
  "dirs 7.0.0",
  "futures",
  "gpui",

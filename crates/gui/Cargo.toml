@@ -7,6 +7,7 @@ publish.workspace = true
 description = "Desktop prompt launcher for Cuecard"
 
 [dependencies]
+cuecard-cli = { path = "../cli" }
 dirs = "7.0.0"
 futures = "0.3.33"
 gpui = "=0.3.0"

@@ -16,7 +16,7 @@ use rusqlite::{
 use serde::Serialize;
 
 use crate::{
-    choices::{Choices, Pick},
+    choices::{Choices, Part, Pick},
     clipboard::ClipboardError,
     error::Error,
     search::Query,
@@ -41,6 +41,8 @@ pub struct Prompt {
     /// What to call the prompt in a list: its title, or else its first non-blank line.
     pub label: String,
     pub body: String,
+    /// The body in pieces, for showing it with other values than the defaults.
+    pub parts: Vec<Part>,
     /// Each one is a lowercase word.
     pub tags: Vec<String>,
     pub choices: Choices,
@@ -52,7 +54,8 @@ pub struct Prompt {
 pub enum Text<'a> {
     /// The saved text, with these values in place of the defaults.
     Saved(&'a [Pick]),
-    Draft(&'a str),
+    /// This text, with values for these choices in it.
+    Draft(&'a str, &'a Choices, &'a [Pick]),
 }
 
 impl Prompt {
@@ -70,6 +73,7 @@ impl Prompt {
             id: row.get("id")?,
             title,
             label,
+            parts: choices.parts(&body),
             body,
             tags: newer_column::<String>(row, "tags")?
                 .split_whitespace()
@@ -283,7 +287,7 @@ impl Library {
         text: Text,
         set_clipboard: impl FnOnce(&str) -> Result<(), ClipboardError>,
     ) -> Result<Prompt, Error> {
-        if let Text::Draft(draft) = text {
+        if let Text::Draft(draft, ..) = text {
             reject_blank(draft)?;
         }
         // Count first, commit last: a library that can't be written leaves the
@@ -296,10 +300,11 @@ impl Library {
                 "UPDATE prompts SET copy_count = copy_count + 1 WHERE id = :id RETURNING *",
                 named_params! { ":id": id },
             )?;
-            match text {
-                Text::Saved(picks) => set_clipboard(&prompt.choices.fill(&prompt.body, picks)?)?,
-                Text::Draft(draft) => set_clipboard(draft)?,
-            }
+            let text = match text {
+                Text::Saved(picks) => prompt.choices.fill(&prompt.body, picks)?,
+                Text::Draft(draft, choices, picks) => choices.fill(draft, picks)?,
+            };
+            set_clipboard(&text)?;
             Ok(prompt)
         })
     }
@@ -365,11 +370,17 @@ fn tag_names(tags: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
+    use std::{os::unix::fs::PermissionsExt, sync::LazyLock};
 
     use super::*;
 
     const SAVED: Text = Text::Saved(&[]);
+
+    /// Without choices, so nothing is open in it.
+    fn draft(text: &str) -> Text<'_> {
+        static NONE: LazyLock<Choices> = LazyLock::new(Choices::default);
+        Text::Draft(text, &NONE, &[])
+    }
 
     fn library() -> Library {
         Library::prepare(Connection::open_in_memory().unwrap()).unwrap()
@@ -646,22 +657,24 @@ mod tests {
         fn copies_a_draft_without_saving_it() {
             let library = library();
             let id = library.add(None, "", None, "saved").unwrap().id;
-            assert_eq!(copied(&library, id, Text::Draft("draft")), "draft");
+            assert_eq!(copied(&library, id, draft("draft")), "draft");
             let prompt = library.show(id).unwrap();
             assert_eq!((prompt.body.as_str(), prompt.copy_count), ("saved", 1));
         }
 
         #[test]
-        fn fills_in_the_saved_text_and_not_a_draft() {
+        fn fills_in_the_saved_text_and_a_draft() {
             let library = library();
             let id = library
                 .add(None, "", Some(&where_choice()), "Fix {{Where}}")
                 .unwrap()
                 .id;
-            let pick = "Where=the docs".parse().unwrap();
+            let docs = ["Where=the docs".parse().unwrap()];
             assert_eq!(copied(&library, id, SAVED), "Fix this repo");
-            assert_eq!(copied(&library, id, Text::Saved(&[pick])), "Fix the docs");
-            assert_eq!(copied(&library, id, Text::Draft("{{Where}}")), "{{Where}}");
+            assert_eq!(copied(&library, id, Text::Saved(&docs)), "Fix the docs");
+            let filled = Text::Draft("Read {{Where}}", &where_choice(), &docs);
+            assert_eq!(copied(&library, id, filled), "Read the docs");
+            assert_eq!(copied(&library, id, draft("{{Where}}")), "{{Where}}");
             assert_eq!(library.show(id).unwrap().body, "Fix {{Where}}");
         }
 
@@ -696,7 +709,7 @@ mod tests {
         #[test]
         fn leaves_the_clipboard_alone_when_the_prompt_is_gone() {
             let error = library()
-                .copy(7, Text::Draft("draft"), |_| panic!("the clipboard was set"))
+                .copy(7, draft("draft"), |_| panic!("the clipboard was set"))
                 .unwrap_err();
             assert_eq!(error.code(), "not_found");
         }
@@ -706,7 +719,7 @@ mod tests {
             let library = library();
             let id = library.add(None, "", None, "saved").unwrap().id;
             let error = library
-                .copy(id, Text::Draft(""), |_| panic!("the clipboard was set"))
+                .copy(id, draft(""), |_| panic!("the clipboard was set"))
                 .unwrap_err();
             assert_eq!(error.code(), "empty_text");
         }

@@ -7,11 +7,9 @@ use gpui::{
 };
 use gpui_base::input::{Input, InputBaseState, InputEditorStyle, InputModeKind};
 
-use super::{
-    Cancel, Card, ConfirmDelete, Copy, Delete, Launcher, NewPrompt,
-    choices::{Picks, fill},
-};
+use super::{Cancel, Card, ConfirmDelete, Copy, Delete, Launcher, NewPrompt, choices::fill};
 use crate::{
+    cli::Picks,
     frame,
     theme::{PENCIL, PLUS, Palette, SEARCH, TAG, TRASH},
 };

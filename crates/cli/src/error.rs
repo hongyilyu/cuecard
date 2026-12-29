@@ -8,7 +8,7 @@ pub enum Error {
     NotFound(i64),
     #[error("the prompt text is empty")]
     EmptyText,
-    #[error("the prompt has no choice named `{0}`, only [{1}]")]
+    #[error("there is no choice named `{0}`, only [{1}]")]
     UnknownChoice(String, String),
     #[error("give a value with --set \"name=value\" for: {}", .0.join(", "))]
     MissingValue(Vec<String>),

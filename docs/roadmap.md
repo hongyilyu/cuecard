@@ -63,10 +63,12 @@ logic, so the MVP needs no separate core crate.
   returns structured JSON. It handles prompt management, SQLite access,
   search, ranking, and clipboard operations. For a draft, it accepts the
   text through standard input and uses the saved prompt's ID to count the
-  copy without storing the draft.
+  copy without storing the draft. It also puts the picked values into the text,
+  so the other programs only say what was picked.
 - **`cuecard-gui`** manages the GPUI window, keyboard navigation, selection,
   and in-memory drafts. It invokes the CLI as a subprocess for all library
-  and clipboard operations.
+  and clipboard operations. To show the picks in a text while you type, it uses
+  the CLI's own function for finding them.
 
 ## Raycast extension
 

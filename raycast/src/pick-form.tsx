@@ -1,7 +1,7 @@
 import { Action, ActionPanel, Form, Icon } from "@raycast/api";
 import { useRef, useState, type Ref } from "react";
 
-import { fill, type Choice, type Prompt, type Words } from "./cuecard";
+import { preview, type Choice, type Picks, type Prompt } from "./cuecard";
 
 /** The last item of each menu. The others have a number. */
 const OTHER = "other";
@@ -10,10 +10,10 @@ interface Props {
   prompt: Prompt;
   /** The ones to pick a value for. */
   choices: Choice[];
-  onCopy: (text: string) => Promise<void>;
+  onCopy: (picks: Picks) => Promise<void>;
 }
 
-/** Picks what goes into the open parts of a prompt, and shows the finished text below. */
+/** Picks what goes into the open parts of a prompt, and shows what the copy will be. */
 export function PickForm({ prompt, choices, onCopy }: Props) {
   // By the name of the choice: the item picked in its menu, and what is in its field.
   const [picked, setPicked] = useState(new Map<string, string>());
@@ -23,14 +23,13 @@ export function PickForm({ prompt, choices, onCopy }: Props) {
 
   const item = ({ name, options, default: start }: Choice) =>
     picked.get(name) ?? (start === null ? OTHER : String(options.indexOf(start)));
-  const words: Words = new Map(
+  const picks: Picks = new Map(
     choices.map((choice) => [choice.name, choice.options[Number(item(choice))] ?? typed.get(choice.name)?.trim() ?? ""]),
   );
-  const missing = choices.filter((choice) => !words.get(choice.name));
-  const text = fill(prompt, words);
+  const missing = choices.filter((choice) => !picks.get(choice.name));
 
   function submit() {
-    if (missing.length === 0) return onCopy(text);
+    if (missing.length === 0) return onCopy(picks);
     setAsked(true);
     firstMissing.current?.focus();
   }
@@ -59,7 +58,7 @@ export function PickForm({ prompt, choices, onCopy }: Props) {
         />
       ))}
       <Form.Separator />
-      <Form.Description title="Prompt" text={text} />
+      <Form.Description title="Prompt" text={preview(prompt, picks)} />
     </Form>
   );
 }
