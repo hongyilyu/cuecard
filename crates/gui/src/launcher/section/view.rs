@@ -74,6 +74,8 @@ impl Launcher {
         if folded {
             return Some(section);
         }
+        // Leaves room for the text and the buttons in a small window.
+        let height = window.viewport_size().height - px(300.);
         let rows = div()
             .id("choice-rows")
             .flex()
@@ -81,7 +83,7 @@ impl Launcher {
             .gap(px(6.))
             .pt(px(5.))
             .pb(px(8.))
-            .max_h(px(200.))
+            .max_h(height.clamp(px(60.), px(200.)))
             .overflow_y_scroll()
             .track_scroll(&self.section.scroll);
         let shown: Vec<_> = iter::zip(0.., &self.section.choices)

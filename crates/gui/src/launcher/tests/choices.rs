@@ -238,6 +238,7 @@ fn follow_a_new_name_in_the_text(cx: &mut TestAppContext) {
         press("primary-a", cx);
         cx.simulate_input(unusable);
         assert!(failure(&launcher, cx).is_some(), "{unusable}");
+        assert!(!has_drafts(&launcher, cx), "the name is what it was");
     }
     press("primary-a", cx);
     cx.simulate_input("Place");
@@ -571,4 +572,20 @@ fn take_a_name_written_between_braces_that_were_there(cx: &mut TestAppContext) {
     press("right right right primary-f", cx);
 
     assert_eq!(shown(&launcher, cx), "In [this repo].");
+}
+
+#[gpui::test]
+fn leave_room_for_the_text_in_a_small_window(cx: &mut TestAppContext) {
+    let choices = [1, 2, 3, 4, 5, 6].map(|number| choice(&format!("Place {number}"), &["here"]));
+    let library = library(&choices);
+    let text = choices.each_ref().map(Choice::placeholder).join(" ");
+    library.edit_elsewhere(1, None, None, Some(&text)).unwrap();
+    let (launcher, cx) = open(library, cx);
+
+    cx.simulate_resize(gpui::size(px(640.), px(320.)));
+    cx.run_until_parked();
+
+    let text = launcher.read_with(cx, |it, cx| it.text.read(cx).input_bounds());
+    assert!(text.size.height > px(40.), "{text:?}");
+    assert!(cx.debug_bounds("Copy").unwrap().bottom() < px(320.));
 }

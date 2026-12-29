@@ -46,6 +46,8 @@ struct Row {
 /// A new name is used as you type it. On the way it can be one that the text has in braces
 /// for another reason, so every step starts from the text as it was.
 struct Renaming {
+    /// What the name was when you came to the field.
+    from: String,
     before: String,
     /// Where that named the choice.
     places: Vec<Range<usize>>,
@@ -411,6 +413,7 @@ impl Launcher {
         };
         match (event, option) {
             (InputEvent::PressEnter { .. }, _) => self.add_option(at, window, cx),
+            (InputEvent::Focus, None) => rows[at].renaming = None,
             (InputEvent::Change, None) => self.rename(at, words, window, cx),
             (InputEvent::Change, Some(option)) => {
                 let old = mem::replace(&mut rows[at].options[option].words, words.clone());
@@ -442,22 +445,31 @@ impl Launcher {
         self.choices_changed(cx);
     }
 
-    /// A name that can't be used waits until you have changed it.
-    fn rename(&mut self, at: usize, name: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.failure = None;
+    /// A name that can't be used brings back the one from before.
+    fn rename(&mut self, at: usize, typed: String, window: &mut Window, cx: &mut Context<Self>) {
+        let mut others = iter::zip(0.., &self.section.choices).filter(|(other, _)| *other != at);
+        let problem = if others.any(|(_, choice)| choice.name == typed) {
+            Some(format!("There is already a “{typed}”"))
+        } else if typed.contains(['{', '}', '=']) {
+            Some("Names can’t have { } or = in them".to_owned())
+        } else {
+            None
+        };
+        let name = if typed.is_empty() || problem.is_some() {
+            let row = self.section.rows.as_ref().and_then(|rows| rows.get(at));
+            row.and_then(|row| Some(row.renaming.as_ref()?.from.clone()))
+        } else {
+            Some(typed)
+        };
+        if let Some(name) = name.filter(|name| *name != self.section.choices[at].name) {
+            self.use_name(at, name, window, cx);
+        }
+        self.failure = problem;
         cx.notify();
+    }
+
+    fn use_name(&mut self, at: usize, name: String, window: &mut Window, cx: &mut Context<Self>) {
         let old = self.section.choices[at].clone();
-        if name.is_empty() || name == old.name {
-            return;
-        }
-        if self.section.choices.iter().any(|it| it.name == name) {
-            self.failure = Some(format!("There is already a “{name}”"));
-            return;
-        }
-        if name.contains(['{', '}', '=']) {
-            self.failure = Some("Names can’t have { } or = in them".into());
-            return;
-        }
         self.section.choices[at].name = name.clone();
         if let Some(words) = self.picks_here().remove(&old.name) {
             self.fill_in(&old.name, None, cx);
@@ -470,15 +482,20 @@ impl Launcher {
             let places = places(&text, slice::from_ref(&old)).into_iter();
             let places: Vec<_> = places.map(|(place, _)| place).collect();
             Renaming {
+                from: old.name,
                 before: text.clone(),
                 places_after: places.clone(),
                 places,
                 after: text,
             }
         });
-        let placeholder = self.section.choices[at].placeholder();
-        let words = renaming.places.iter().map(|it| (it.clone(), &*placeholder));
-        let (after, places_after) = put(&renaming.before, words);
+        let (after, places_after) = if name == renaming.from {
+            (renaming.before.clone(), renaming.places.clone())
+        } else {
+            let placeholder = self.section.choices[at].placeholder();
+            let words = renaming.places.iter().map(|it| (it.clone(), &*placeholder));
+            put(&renaming.before, words)
+        };
         self.set_text(&after, &renaming.places_after, &places_after, window, cx);
         renaming.after = after;
         renaming.places_after = places_after;
