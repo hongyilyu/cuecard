@@ -87,9 +87,9 @@ enum Command {
         /// The prompt's ID, as shown by `list`
         id: i64,
         /// Use this value for {{name}}, instead of the default. Can be repeated
-        #[arg(long, value_name = "NAME=VALUE", allow_hyphen_values = true)]
+        #[arg(long, value_name = "NAME=VALUE")]
         set: Vec<Pick>,
-        /// Copy the text on standard input instead, without saving it
+        /// Copy the text on standard input as it is, without saving it
         #[arg(long, conflicts_with = "set")]
         stdin: bool,
     },
@@ -108,7 +108,7 @@ struct EditArgs {
     /// The new tags, in place of the old ones. A blank value removes them
     #[arg(long, allow_hyphen_values = true)]
     tags: Option<String>,
-    /// The new choices, in place of the old ones. [] removes them
+    /// The new choices, in place of the old ones, written as for `add`. [] removes them
     #[arg(long, value_name = "JSON")]
     choices: Option<Choices>,
     /// Replace the text with standard input

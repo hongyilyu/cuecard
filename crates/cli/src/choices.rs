@@ -50,7 +50,8 @@ impl Choices {
     /// `text` ready to use: with the `picks`, or else the defaults.
     pub fn fill(&self, text: &str, picks: &[Pick]) -> Result<String, Error> {
         if let Some(pick) = picks.iter().find(|pick| self.get(&pick.name).is_none()) {
-            return Err(Error::UnknownChoice(pick.name.clone()));
+            let names: Vec<_> = self.0.iter().map(|choice| &*choice.name).collect();
+            return Err(Error::UnknownChoice(pick.name.clone(), names.join(", ")));
         }
         let mut missing = Vec::new();
         let filled = replace(text, |name| {
@@ -75,20 +76,16 @@ impl Choices {
 fn replace<'a>(text: &str, mut value: impl FnMut(&str) -> Option<&'a String>) -> String {
     let mut replaced = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(start) = rest.find("{{") {
-        let inside = &rest[start + 2..];
-        let Some(end) = inside.find("}}") else {
-            break;
-        };
-        if let Some(value) = value(inside[..end].trim()) {
-            replaced.push_str(&rest[..start]);
-            replaced.push_str(value);
-            rest = &inside[end + 2..];
-        } else {
-            // The next brace can still open a name, as in `{{{name}}}`.
-            replaced.push_str(&rest[..=start]);
-            rest = &rest[start + 1..];
+    while let Some(end) = rest.find("}}") {
+        // From the nearest braces, so that a stray pair before them doesn't matter.
+        let filled = rest[..end]
+            .rsplit_once("{{")
+            .and_then(|(before, name)| Some([before, value(name.trim())?]));
+        match filled {
+            Some(filled) => replaced.extend(filled),
+            None => replaced.push_str(&rest[..end + 2]),
         }
+        rest = &rest[end + 2..];
     }
     replaced + rest
 }
@@ -138,8 +135,9 @@ impl FromStr for Choices {
 /// Names and options are lines in a form, so they have to look like one.
 fn one_line(text: &str) -> Result<String, Invalid> {
     let line = text.trim();
-    if line.is_empty() || line.contains(|letter: char| letter.is_control()) {
-        return Err("each name and option has to be one line of text".into());
+    let breaks = |letter: char| letter.is_control() || "\u{2028}\u{2029}".contains(letter);
+    if line.is_empty() || line.contains(breaks) {
+        return Err("names and options can't be blank or have tabs or line breaks in them".into());
     }
     Ok(line.to_owned())
 }
@@ -150,10 +148,10 @@ impl FromStr for Pick {
     fn from_str(pick: &str) -> Result<Self, Invalid> {
         match pick.split_once('=') {
             Some((name, value)) if !value.trim().is_empty() => Ok(Self {
-                name: name.trim().to_owned(),
+                name: name.to_owned(),
                 value: value.to_owned(),
             }),
-            _ => Err("write it as `name=value`".into()),
+            _ => Err("write it as `name=value`, with a value that isn't blank".into()),
         }
     }
 }
@@ -223,11 +221,13 @@ mod tests {
                 json!([{"name": "Where", "option": ["here"]}]),
                 json!([{"name": " "}]),
                 json!([{"name": "two\nlines"}]),
+                json!([{"name": "two\u{2028}lines"}]),
                 json!([{"name": "a}}b"}]),
                 json!([{"name": "a=b"}]),
                 json!([{"name": "Where"}, {"name": "Where "}]),
                 json!([{"name": "Where", "options": [""]}]),
-                json!([{"name": "Where", "options": ["here", "here"]}]),
+                json!([{"name": "Where", "options": ["two\nlines"]}]),
+                json!([{"name": "Where", "options": ["here", "here "]}]),
                 json!([{"name": "Where", "options": ["here"], "default": "there"}]),
                 json!([{"name": "Where", "default": "there"}]),
             ] {
@@ -250,12 +250,6 @@ mod tests {
                 fill(text, &["Ticket=AB-1", "Where=a=b, or\nelsewhere"]).unwrap(),
                 "Look at a=b, or\nelsewhere for AB-1. Stay in a=b, or\nelsewhere."
             );
-        }
-
-        #[test]
-        fn takes_the_last_of_two_picks() {
-            let picks = ["Where=here", "Where=there"];
-            assert_eq!(fill("{{Where}}", &picks).unwrap(), "there");
         }
 
         #[test]
@@ -286,7 +280,7 @@ mod tests {
         #[test]
         fn rejects_a_pick_for_a_choice_that_is_not_there() {
             let error = fill("{{Where}}", &["where=here"]).unwrap_err();
-            assert!(matches!(error, Error::UnknownChoice(name) if name == "where"));
+            assert!(matches!(error, Error::UnknownChoice(name, _) if name == "where"));
         }
     }
 

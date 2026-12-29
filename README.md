@@ -149,21 +149,26 @@ echo "Find bugs in {{Where}} for {{Ticket}}." | cuecard add --choices '[
   {"name": "Where", "options": ["this repo", "the open PR"]},
   {"name": "Ticket"}
 ]'
-cuecard copy 1 --set "Ticket=AB-12"                          # …in this repo for AB-12.
-cuecard copy 1 --set "Ticket=AB-12" --set "Where=the docs"   # …in the docs for AB-12.
-cuecard edit 1 --choices '[]'                                # removes the choices
+```
+
+That prints the new prompt with its ID. If it is 7:
+
+```sh
+cuecard copy 7 --set "Ticket=AB-12"                          # …in this repo for AB-12.
+cuecard copy 7 --set "Ticket=AB-12" --set "Where=the docs"   # …in the docs for AB-12.
+cuecard edit 7 --choices '[]'                                # removes the choices
 ```
 
 A copy uses the first option unless you `--set` another value, which doesn't have to be
 one of the options. To start with a different option, name it in `"default"`. A choice
-without options has no default, so a copy fails until you give it a value.
+without options has no default, so copying a text that names it needs a value.
 
 Names and options are one line each, and a name can't have braces or `=` in it. Braces
 around anything that isn't the name of a choice are copied as they are. The list and the
-search use the defaults.
+search use the defaults, or the name of a choice that has none.
 
-For now, only the command fills in choices the way you ask. The desktop app copies the
-braces, and Raycast copies the defaults.
+For now, only the command lets you pick. The desktop app copies the braces. Raycast
+copies the defaults, and can't copy a prompt that needs a value.
 
 ### Where prompts are stored
 
