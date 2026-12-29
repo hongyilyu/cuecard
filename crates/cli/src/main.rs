@@ -1,5 +1,6 @@
 //! The `cuecard` command: the prompt library's storage, search and clipboard.
 
+mod choices;
 mod clipboard;
 mod error;
 mod library;
@@ -16,7 +17,11 @@ use clap::{Args, Parser, Subcommand, error::ErrorKind};
 use serde::Serialize;
 use serde_json::json;
 
-use crate::{error::Error, library::Library};
+use crate::{
+    choices::{Choices, Pick},
+    error::Error,
+    library::{Library, Text},
+};
 
 /// Manage and copy the prompts in your Cuecard library.
 ///
@@ -57,8 +62,15 @@ enum Command {
         /// Tags to find the prompt by, separated by spaces or commas
         #[arg(long, default_value = "", allow_hyphen_values = true)]
         tags: String,
+        /// What to pick for each {{name}} in the text, as a JSON array
+        ///
+        /// Like [{"name": "Where", "options": ["this repo", "the open PR"]}]. A copy
+        /// uses the first option, or the one in "default", unless told otherwise.
+        /// Leave out the options for something that is different each time.
+        #[arg(long, value_name = "JSON")]
+        choices: Option<Choices>,
     },
-    /// Change a saved prompt's title, tags or text
+    /// Change a saved prompt's title, tags, choices or text
     Edit {
         /// The prompt's ID, as shown by `list`
         id: i64,
@@ -74,8 +86,11 @@ enum Command {
     Copy {
         /// The prompt's ID, as shown by `list`
         id: i64,
+        /// Use this value for {{name}}, instead of the default. Can be repeated
+        #[arg(long, value_name = "NAME=VALUE", allow_hyphen_values = true)]
+        set: Vec<Pick>,
         /// Copy the text on standard input instead, without saving it
-        #[arg(long)]
+        #[arg(long, conflicts_with = "set")]
         stdin: bool,
     },
     /// Serve the clipboard until something else is copied
@@ -93,6 +108,9 @@ struct EditArgs {
     /// The new tags, in place of the old ones. A blank value removes them
     #[arg(long, allow_hyphen_values = true)]
     tags: Option<String>,
+    /// The new choices, in place of the old ones. [] removes them
+    #[arg(long, value_name = "JSON")]
+    choices: Option<Choices>,
     /// Replace the text with standard input
     #[arg(long)]
     stdin: bool,
@@ -126,9 +144,13 @@ fn run(command: Command) -> Result<(), Error> {
     match command {
         Command::List { query, tags } => print(&open_library()?.list(&query, &tags)?),
         Command::Show { id } => print(&open_library()?.show(id)?),
-        Command::Add { title, tags } => {
+        Command::Add {
+            title,
+            tags,
+            choices,
+        } => {
             let body = read_stdin()?;
-            print(&open_library()?.add(title.as_deref(), &tags, &body)?)
+            print(&open_library()?.add(title.as_deref(), &tags, choices.as_ref(), &body)?)
         }
         Command::Edit { id, changes } => {
             let body = changes.stdin.then(read_stdin).transpose()?;
@@ -136,13 +158,15 @@ fn run(command: Command) -> Result<(), Error> {
                 id,
                 changes.title.as_deref(),
                 changes.tags.as_deref(),
+                changes.choices.as_ref(),
                 body.as_deref(),
             )?)
         }
         Command::Delete { id } => print(&open_library()?.delete(id)?),
-        Command::Copy { id, stdin } => {
+        Command::Copy { id, set, stdin } => {
             let draft = stdin.then(read_stdin).transpose()?;
-            print(&open_library()?.copy(id, draft.as_deref(), clipboard::set_text)?)
+            let text = draft.as_deref().map_or(Text::Saved(&set), Text::Draft);
+            print(&open_library()?.copy(id, text, clipboard::set_text)?)
         }
         #[cfg(target_os = "linux")]
         Command::HoldClipboard => Ok(clipboard::hold()?),

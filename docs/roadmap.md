@@ -84,7 +84,8 @@ suggest additions.
 ### Other planned features
 
 - **Pinning** — Keep selected prompts within reach regardless of copy count.
-- **Templates** — Fill in variables and placeholders when reusing a prompt.
+- **Choices** — Pick the parts a prompt leaves open in the desktop app and in
+  Raycast. The command can already save them and fill them in.
 - **Sync** — Synchronize prompt libraries across devices.
 
 ## Future considerations

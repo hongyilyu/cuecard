@@ -8,6 +8,10 @@ pub enum Error {
     NotFound(i64),
     #[error("the prompt text is empty")]
     EmptyText,
+    #[error("the prompt has no choice named `{0}`")]
+    UnknownChoice(String),
+    #[error("give a value with --set \"name=value\" for: {}", .0.join(", "))]
+    MissingValue(Vec<String>),
     #[error("couldn't read the text from standard input: {0}")]
     Input(#[source] io::Error),
     #[error("couldn't copy to the clipboard: {0}")]
@@ -32,6 +36,8 @@ impl Error {
         match self {
             Self::NotFound(_) => "not_found",
             Self::EmptyText => "empty_text",
+            Self::UnknownChoice(_) => "unknown_choice",
+            Self::MissingValue(_) => "missing_value",
             Self::Input(_) => "invalid_input",
             Self::Clipboard(_) => "clipboard",
             Self::NoDataDirectory

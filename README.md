@@ -120,12 +120,13 @@ Commands never ask for input. `list` prints a JSON array and the others print
 one prompt:
 
 ```json
-{"id":1,"title":null,"label":"Find bugs.","body":"Find bugs.\nBe brief.","tags":["review"],"copy_count":0}
+{"id":1,"title":null,"label":"Find bugs.","body":"Find bugs.\nBe brief.","tags":["review"],"choices":[],"copy_count":0}
 ```
 
 Failures print `{"error":{"code":"…","message":"…"}}` to standard error and exit
 with status 1, or 2 when the command itself is wrong. The codes are `usage`,
-`not_found`, `empty_text`, `invalid_input`, `clipboard`, `library` and `output`.
+`not_found`, `empty_text`, `unknown_choice`, `missing_value`, `invalid_input`,
+`clipboard`, `library` and `output`.
 After `output`, the command has taken effect and only its result is missing.
 `cuecard` without a command prints its help and exits with status 2.
 
@@ -137,6 +138,34 @@ case-sensitive.
 Tags are single words, separated by spaces or commas and saved in lowercase. The
 search looks at them too, whatever the case. `list --tags` keeps only prompts with
 all of the given tags.
+
+### Choices
+
+A prompt can leave parts open, to pick each time you copy it. Write `{{name}}` in the
+text and say what there is to pick from:
+
+```sh
+echo "Find bugs in {{Where}} for {{Ticket}}." | cuecard add --choices '[
+  {"name": "Where", "options": ["this repo", "the open PR"]},
+  {"name": "Ticket"}
+]'
+cuecard copy 1 --set "Ticket=AB-12"                          # …in this repo for AB-12.
+cuecard copy 1 --set "Ticket=AB-12" --set "Where=the docs"   # …in the docs for AB-12.
+cuecard edit 1 --choices '[]'                                # removes the choices
+```
+
+A copy uses the first option unless you `--set` another value, which doesn't have to be
+one of the options. To start with a different option, name it in `"default"`. A choice
+without options has no default, so a copy fails until you give it a value.
+
+Names and options are one line each, and a name can't have braces or `=` in it. Braces
+around anything that isn't the name of a choice are copied as they are. The list and the
+search use the defaults.
+
+For now, only the command fills in choices the way you ask. The desktop app copies the
+braces, and Raycast copies the defaults.
+
+### Where prompts are stored
 
 Prompts are stored in `~/.local/share/cuecard/library.sqlite3` on Linux and
 `~/Library/Application Support/cuecard/library.sqlite3` on macOS. Set

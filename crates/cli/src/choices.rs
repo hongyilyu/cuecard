@@ -1,0 +1,300 @@
+//! What a prompt leaves open: each `{{name}}` in its text gets a value when you copy it.
+
+use std::{collections::HashSet, error, str::FromStr};
+
+use rusqlite::{
+    ToSql,
+    types::{Assign, FromSql, FromSqlError, FromSqlResult, ValueRef},
+};
+use serde::{Deserialize, Serialize};
+
+use crate::error::Error;
+
+type Invalid = Box<dyn error::Error + Send + Sync>;
+
+/// The choices of one prompt. Each has a different name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Choices(Vec<Choice>);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Choice {
+    name: String,
+    /// What to pick from. A copy can use any other value too.
+    #[serde(default)]
+    options: Vec<String>,
+    /// One of the options. `None` when there are none, and then each copy needs a value.
+    default: Option<String>,
+}
+
+/// A value for one copy, written `name=value`.
+#[derive(Debug, Clone)]
+pub struct Pick {
+    name: String,
+    value: String,
+}
+
+impl Choices {
+    fn get(&self, name: &str) -> Option<&Choice> {
+        self.0.iter().find(|choice| choice.name == name)
+    }
+
+    /// `text` as a list shows it: with the defaults, or else the bare names.
+    pub fn preview(&self, text: &str) -> String {
+        replace(text, |name| {
+            let choice = self.get(name)?;
+            Some(choice.default.as_ref().unwrap_or(&choice.name))
+        })
+    }
+
+    /// `text` ready to use: with the `picks`, or else the defaults.
+    pub fn fill(&self, text: &str, picks: &[Pick]) -> Result<String, Error> {
+        if let Some(pick) = picks.iter().find(|pick| self.get(&pick.name).is_none()) {
+            return Err(Error::UnknownChoice(pick.name.clone()));
+        }
+        let mut missing = Vec::new();
+        let filled = replace(text, |name| {
+            let choice = self.get(name)?;
+            let pick = picks.iter().rfind(|pick| pick.name == name);
+            let value = pick.map(|pick| &pick.value).or(choice.default.as_ref());
+            if value.is_none() && !missing.contains(&choice.name) {
+                missing.push(choice.name.clone());
+            }
+            value
+        });
+        if missing.is_empty() {
+            Ok(filled)
+        } else {
+            Err(Error::MissingValue(missing))
+        }
+    }
+}
+
+/// Puts values in place of each `{{name}}` that has one. Other braces stay as they are,
+/// since prompts can be about templates.
+fn replace<'a>(text: &str, mut value: impl FnMut(&str) -> Option<&'a String>) -> String {
+    let mut replaced = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        let inside = &rest[start + 2..];
+        let Some(end) = inside.find("}}") else {
+            break;
+        };
+        if let Some(value) = value(inside[..end].trim()) {
+            replaced.push_str(&rest[..start]);
+            replaced.push_str(value);
+            rest = &inside[end + 2..];
+        } else {
+            // The next brace can still open a name, as in `{{{name}}}`.
+            replaced.push_str(&rest[..=start]);
+            rest = &rest[start + 1..];
+        }
+    }
+    replaced + rest
+}
+
+impl FromStr for Choices {
+    type Err = Invalid;
+
+    fn from_str(json: &str) -> Result<Self, Invalid> {
+        let mut choices: Vec<Choice> = serde_json::from_str(json)?;
+        let mut names = HashSet::new();
+        for choice in &mut choices {
+            let name = one_line(&choice.name)?;
+            if name.contains(['{', '}', '=']) {
+                return Err(format!("the name `{name}` can't have braces or `=` in it").into());
+            }
+            if !names.insert(name.clone()) {
+                return Err(format!("two choices are named `{name}`").into());
+            }
+            let mut options = Vec::new();
+            for option in &choice.options {
+                let option = one_line(option)?;
+                if options.contains(&option) {
+                    return Err(format!("`{name}` has the option `{option}` twice").into());
+                }
+                options.push(option);
+            }
+            let default = match &choice.default {
+                Some(default) => {
+                    let default = one_line(default)?;
+                    if !options.contains(&default) {
+                        return Err(format!("`{name}` has no option `{default}`").into());
+                    }
+                    Some(default)
+                }
+                None => options.first().cloned(),
+            };
+            *choice = Choice {
+                name,
+                options,
+                default,
+            };
+        }
+        Ok(Self(choices))
+    }
+}
+
+/// Names and options are lines in a form, so they have to look like one.
+fn one_line(text: &str) -> Result<String, Invalid> {
+    let line = text.trim();
+    if line.is_empty() || line.contains(|letter: char| letter.is_control()) {
+        return Err("each name and option has to be one line of text".into());
+    }
+    Ok(line.to_owned())
+}
+
+impl FromStr for Pick {
+    type Err = Invalid;
+
+    fn from_str(pick: &str) -> Result<Self, Invalid> {
+        match pick.split_once('=') {
+            Some((name, value)) if !value.trim().is_empty() => Ok(Self {
+                name: name.trim().to_owned(),
+                value: value.to_owned(),
+            }),
+            _ => Err("write it as `name=value`".into()),
+        }
+    }
+}
+
+impl ToSql for Choices {
+    fn to_sql(&self, column: Assign) -> rusqlite::Result<()> {
+        let json = serde_json::to_string(self)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
+        json.to_sql(column)
+    }
+}
+
+impl FromSql for Choices {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        value.as_str()?.parse().map_err(FromSqlError::Other)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn choices(json: Value) -> Choices {
+        json.to_string().parse().unwrap()
+    }
+
+    /// Where has the default "this repo", and Ticket has none.
+    fn where_and_ticket() -> Choices {
+        choices(json!([
+            {"name": "Where", "options": ["this repo", "the open PR"]},
+            {"name": "Ticket"},
+        ]))
+    }
+
+    fn fill(text: &str, picks: &[&str]) -> Result<String, Error> {
+        let picks: Vec<Pick> = picks.iter().map(|pick| pick.parse().unwrap()).collect();
+        where_and_ticket().fill(text, &picks)
+    }
+
+    mod parsing {
+        use super::*;
+
+        #[test]
+        fn starts_with_the_first_option_unless_told_otherwise() {
+            let choices = choices(json!([
+                {"name": " Where ", "options": ["here ", "there"]},
+                {"name": "Times", "options": ["once", "twice"], "default": "twice"},
+                {"name": "Ticket", "options": [], "default": null},
+            ]));
+            assert_eq!(
+                serde_json::to_value(choices).unwrap(),
+                json!([
+                    {"name": "Where", "options": ["here", "there"], "default": "here"},
+                    {"name": "Times", "options": ["once", "twice"], "default": "twice"},
+                    {"name": "Ticket", "options": [], "default": null},
+                ])
+            );
+        }
+
+        #[test]
+        fn rejects_what_could_not_be_picked_or_filled_in() {
+            for invalid in [
+                json!({"name": "Where"}),
+                json!([{"options": ["here"]}]),
+                json!([{"name": "Where", "option": ["here"]}]),
+                json!([{"name": " "}]),
+                json!([{"name": "two\nlines"}]),
+                json!([{"name": "a}}b"}]),
+                json!([{"name": "a=b"}]),
+                json!([{"name": "Where"}, {"name": "Where "}]),
+                json!([{"name": "Where", "options": [""]}]),
+                json!([{"name": "Where", "options": ["here", "here"]}]),
+                json!([{"name": "Where", "options": ["here"], "default": "there"}]),
+                json!([{"name": "Where", "default": "there"}]),
+            ] {
+                assert!(invalid.to_string().parse::<Choices>().is_err(), "{invalid}");
+            }
+        }
+    }
+
+    mod filling {
+        use super::*;
+
+        #[test]
+        fn uses_the_defaults_and_the_picks() {
+            let text = "Look at {{Where}} for {{ Ticket }}. Stay in {{Where}}.";
+            assert_eq!(
+                fill(text, &["Ticket=AB-1"]).unwrap(),
+                "Look at this repo for AB-1. Stay in this repo."
+            );
+            assert_eq!(
+                fill(text, &["Ticket=AB-1", "Where=a=b, or\nelsewhere"]).unwrap(),
+                "Look at a=b, or\nelsewhere for AB-1. Stay in a=b, or\nelsewhere."
+            );
+        }
+
+        #[test]
+        fn takes_the_last_of_two_picks() {
+            let picks = ["Where=here", "Where=there"];
+            assert_eq!(fill("{{Where}}", &picks).unwrap(), "there");
+        }
+
+        #[test]
+        fn leaves_other_braces_alone() {
+            for (text, filled) in [
+                ("{{where}} {{Other}} {{}} {Where}", None),
+                ("{{Where", None),
+                ("{{{Where}}}", Some("{this repo}")),
+                ("{{ {{Where}} }}", Some("{{ this repo }}")),
+            ] {
+                assert_eq!(fill(text, &[]).unwrap(), filled.unwrap_or(text));
+            }
+        }
+
+        #[test]
+        fn does_not_fill_in_what_a_value_says() {
+            let filled = fill("{{Where}}", &["Where={{Ticket}}"]).unwrap();
+            assert_eq!(filled, "{{Ticket}}");
+        }
+
+        #[test]
+        fn needs_a_value_only_for_what_the_text_names() {
+            assert_eq!(fill("{{Where}}", &[]).unwrap(), "this repo");
+            let error = fill("{{Ticket}} {{Ticket}}", &[]).unwrap_err();
+            assert!(matches!(error, Error::MissingValue(names) if names == ["Ticket"]));
+        }
+
+        #[test]
+        fn rejects_a_pick_for_a_choice_that_is_not_there() {
+            let error = fill("{{Where}}", &["where=here"]).unwrap_err();
+            assert!(matches!(error, Error::UnknownChoice(name) if name == "where"));
+        }
+    }
+
+    #[test]
+    fn a_preview_shows_the_name_of_what_has_no_default() {
+        assert_eq!(
+            where_and_ticket().preview("Fix {{Ticket}} in {{Where}}"),
+            "Fix Ticket in this repo"
+        );
+    }
+}

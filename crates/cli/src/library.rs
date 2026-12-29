@@ -11,17 +11,28 @@ use std::{
 use nucleo_matcher::Matcher;
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Row, ToSql, Transaction, TransactionBehavior,
-    named_params,
+    named_params, types::FromSql,
 };
 use serde::Serialize;
 
-use crate::{clipboard::ClipboardError, error::Error, search::Query};
+use crate::{
+    choices::{Choices, Pick},
+    clipboard::ClipboardError,
+    error::Error,
+    search::Query,
+};
 
 /// "CueC" in ASCII. Marks a SQLite file as ours, so that no other app's is touched.
 const APPLICATION_ID: i64 = 0x4375_6543;
-/// Version 2 added the tags. The first change to an older library upgrades it, so
-/// that looking at one needs no permission to write.
-const SCHEMA_VERSION: i64 = 2;
+/// What makes each version of a library into the next, starting from version 1. The
+/// first change to an older library upgrades it, so that looking at one needs no
+/// permission to write. An older `cuecard` that was already waiting for the lock writes
+/// after this. It doesn't know the new column, so that needs a default.
+const UPGRADES: [&str; 2] = [
+    "ALTER TABLE prompts ADD COLUMN tags TEXT NOT NULL DEFAULT '';",
+    "ALTER TABLE prompts ADD COLUMN choices TEXT NOT NULL DEFAULT '[]';",
+];
+const SCHEMA_VERSION: i64 = 1 + UPGRADES.len() as i64;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Prompt {
@@ -32,16 +43,27 @@ pub struct Prompt {
     pub body: String,
     /// Each one is a lowercase word.
     pub tags: Vec<String>,
+    pub choices: Choices,
     pub copy_count: i64,
+}
+
+/// What a copy puts on the clipboard.
+#[derive(Debug, Clone, Copy)]
+pub enum Text<'a> {
+    /// The saved text, with these values in place of the defaults.
+    Saved(&'a [Pick]),
+    Draft(&'a str),
 }
 
 impl Prompt {
     fn from_row(row: &Row) -> rusqlite::Result<Self> {
         let title: Option<String> = row.get("title")?;
         let body: String = row.get("body")?;
+        let choices: Choices = newer_column(row, "choices")?;
+        let text = choices.preview(&body);
         let label = title
             .as_deref()
-            .or_else(|| body.lines().map(str::trim).find(|line| !line.is_empty()))
+            .or_else(|| text.lines().map(str::trim).find(|line| !line.is_empty()))
             .unwrap_or_default()
             .to_owned();
         Ok(Self {
@@ -49,14 +71,21 @@ impl Prompt {
             title,
             label,
             body,
-            tags: match row.get::<_, String>("tags") {
-                Ok(tags) => tags.split_whitespace().map(str::to_owned).collect(),
-                // Version 1 has none.
-                Err(rusqlite::Error::InvalidColumnName(_)) => Vec::new(),
-                Err(error) => return Err(error),
-            },
+            tags: newer_column::<String>(row, "tags")?
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect(),
+            choices,
             copy_count: row.get("copy_count")?,
         })
+    }
+}
+
+/// A column that a library from an older version doesn't have yet.
+fn newer_column<T: FromSql + Default>(row: &Row, name: &str) -> rusqlite::Result<T> {
+    match row.get(name) {
+        Err(rusqlite::Error::InvalidColumnName(_)) => Ok(T::default()),
+        value => value,
     }
 }
 
@@ -106,7 +135,7 @@ impl Library {
                     ) STRICT;",
                 )?;
                 transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
-                // The first change adds the tags, as in any older library.
+                // The first change upgrades it, like any older library.
                 transaction.pragma_update(None, "user_version", 1)?;
             }
             transaction.commit()?;
@@ -123,11 +152,11 @@ impl Library {
         change: impl FnOnce(&Connection) -> Result<Prompt, Error>,
     ) -> Result<Prompt, Error> {
         let transaction = Transaction::new_unchecked(&self.connection, behavior)?;
-        if version(&transaction)? < SCHEMA_VERSION {
-            // A version 1 `cuecard` that was already waiting for the lock writes after
-            // this. It doesn't know the column, so that needs a default.
-            transaction
-                .execute_batch("ALTER TABLE prompts ADD COLUMN tags TEXT NOT NULL DEFAULT '';")?;
+        let version = version(&transaction)?;
+        if version < SCHEMA_VERSION {
+            for upgrade in &UPGRADES[version as usize - 1..] {
+                transaction.execute_batch(upgrade)?;
+            }
             transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
         let prompt = change(&transaction)?;
@@ -155,7 +184,7 @@ impl Library {
                 &mut matcher,
                 prompt.title.as_deref(),
                 &prompt.tags,
-                &prompt.body,
+                &prompt.choices.preview(&prompt.body),
             ) {
                 matches.push((relevance, prompt));
             }
@@ -174,15 +203,23 @@ impl Library {
         )
     }
 
-    pub fn add(&self, title: Option<&str>, tags: &str, body: &str) -> Result<Prompt, Error> {
+    pub fn add(
+        &self,
+        title: Option<&str>,
+        tags: &str,
+        choices: Option<&Choices>,
+        body: &str,
+    ) -> Result<Prompt, Error> {
         reject_blank(body)?;
         self.write(TransactionBehavior::Immediate, |connection| {
             Ok(connection.query_one(
-                "INSERT INTO prompts (title, tags, body) VALUES (:title, :tags, :body)
+                "INSERT INTO prompts (title, tags, choices, body)
+                 VALUES (:title, :tags, coalesce(:choices, '[]'), :body)
                  RETURNING *",
                 named_params! {
                     ":title": title.and_then(clean_title),
                     ":tags": tag_names(tags).join(" "),
+                    ":choices": choices,
                     ":body": body,
                 },
                 Prompt::from_row,
@@ -190,12 +227,14 @@ impl Library {
         })
     }
 
-    /// `None` keeps what is saved. A blank title or blank tags remove the saved ones.
+    /// `None` keeps what is saved. A blank title, blank tags or no choices remove the
+    /// saved ones.
     pub fn edit(
         &self,
         id: i64,
         title: Option<&str>,
         tags: Option<&str>,
+        choices: Option<&Choices>,
         body: Option<&str>,
     ) -> Result<Prompt, Error> {
         if let Some(body) = body {
@@ -208,6 +247,7 @@ impl Library {
                 "UPDATE prompts
                  SET title = iif(:sets_title, :title, title),
                      tags = coalesce(:tags, tags),
+                     choices = coalesce(:choices, choices),
                      body = coalesce(:body, body)
                  WHERE id = :id
                  RETURNING *",
@@ -216,6 +256,7 @@ impl Library {
                     ":sets_title": title.is_some(),
                     ":title": title.and_then(clean_title),
                     ":tags": tags.map(|tags| tag_names(tags).join(" ")),
+                    ":choices": choices,
                     ":body": body,
                 },
             )
@@ -234,15 +275,15 @@ impl Library {
         })
     }
 
-    /// Hands `draft`, or else the saved text, to `set_clipboard` and counts the
-    /// copy. The saved text never changes.
+    /// Hands the text to `set_clipboard` and counts the copy. What is saved never
+    /// changes.
     pub fn copy(
         &self,
         id: i64,
-        draft: Option<&str>,
+        text: Text,
         set_clipboard: impl FnOnce(&str) -> Result<(), ClipboardError>,
     ) -> Result<Prompt, Error> {
-        if let Some(draft) = draft {
+        if let Text::Draft(draft) = text {
             reject_blank(draft)?;
         }
         // Count first, commit last: a library that can't be written leaves the
@@ -255,7 +296,10 @@ impl Library {
                 "UPDATE prompts SET copy_count = copy_count + 1 WHERE id = :id RETURNING *",
                 named_params! { ":id": id },
             )?;
-            set_clipboard(draft.unwrap_or(&prompt.body))?;
+            match text {
+                Text::Saved(picks) => set_clipboard(&prompt.choices.fill(&prompt.body, picks)?)?,
+                Text::Draft(draft) => set_clipboard(draft)?,
+            }
             Ok(prompt)
         })
     }
@@ -325,14 +369,16 @@ mod tests {
 
     use super::*;
 
+    const SAVED: Text = Text::Saved(&[]);
+
     fn library() -> Library {
         Library::prepare(Connection::open_in_memory().unwrap()).unwrap()
     }
 
-    fn copied(library: &Library, id: i64, draft: Option<&str>) -> String {
+    fn copied(library: &Library, id: i64, text: Text) -> String {
         let mut clipboard = String::new();
         library
-            .copy(id, draft, |text| {
+            .copy(id, text, |text| {
                 clipboard = text.to_owned();
                 Ok(())
             })
@@ -351,24 +397,27 @@ mod tests {
         fn keeps_the_text_exactly_as_given() {
             let library = library();
             let body = "  first\r\n\n\tsecond — 日本語 \0 \n";
-            let id = library.add(None, "", body).unwrap().id;
+            let id = library.add(None, "", None, body).unwrap().id;
             assert_eq!(library.show(id).unwrap().body, body);
         }
 
         #[test]
         fn trims_the_title() {
-            let prompt = library().add(Some("  Review\n"), "", "text").unwrap();
+            let prompt = library().add(Some("  Review\n"), "", None, "text").unwrap();
             assert_eq!(prompt.title.as_deref(), Some("Review"));
         }
 
         #[test]
         fn treats_a_blank_title_as_none() {
-            assert_eq!(library().add(Some("  "), "", "text").unwrap().title, None);
+            assert_eq!(
+                library().add(Some("  "), "", None, "text").unwrap().title,
+                None
+            );
         }
 
         #[test]
         fn rejects_blank_text() {
-            let error = library().add(Some("Title"), "", " \n\t").unwrap_err();
+            let error = library().add(Some("Title"), "", None, " \n\t").unwrap_err();
             assert_eq!(error.code(), "empty_text");
         }
     }
@@ -379,10 +428,17 @@ mod tests {
         #[test]
         fn are_lowercase_words_without_the_hash_or_repeats() {
             let prompt = library()
-                .add(None, " #Git, review\tgit ##ÉTÉ # ,c#", "text")
+                .add(None, " #Git, review\tgit ##ÉTÉ # ,c#", None, "text")
                 .unwrap();
             assert_eq!(prompt.tags, ["git", "review", "été", "c#"]);
         }
+    }
+
+    /// A choice named Where that starts as "this repo".
+    fn where_choice() -> Choices {
+        r#"[{"name": "Where", "options": ["this repo", "the open PR"]}]"#
+            .parse()
+            .unwrap()
     }
 
     mod label {
@@ -390,14 +446,26 @@ mod tests {
 
         #[test]
         fn is_the_title_when_there_is_one() {
-            let prompt = library().add(Some("Review"), "", "first\nsecond").unwrap();
+            let prompt = library()
+                .add(Some("Review"), "", None, "first\nsecond")
+                .unwrap();
             assert_eq!(prompt.label, "Review");
         }
 
         #[test]
         fn is_the_first_line_with_text_when_untitled() {
-            let prompt = library().add(None, "", "\n  first  \nsecond").unwrap();
+            let prompt = library()
+                .add(None, "", None, "\n  first  \nsecond")
+                .unwrap();
             assert_eq!(prompt.label, "first");
+        }
+
+        #[test]
+        fn shows_the_default_of_a_choice() {
+            let prompt = library()
+                .add(None, "", Some(&where_choice()), "Fix {{Where}}\nsecond")
+                .unwrap();
+            assert_eq!(prompt.label, "Fix this repo");
         }
     }
 
@@ -407,11 +475,16 @@ mod tests {
         #[test]
         fn changes_only_the_given_fields() {
             let library = library();
-            let id = library.add(Some("Old"), "old", "old text").unwrap().id;
+            let id = library
+                .add(Some("Old"), "old", None, "old text")
+                .unwrap()
+                .id;
 
-            library.edit(id, Some("New"), None, None).unwrap();
-            library.edit(id, None, Some("new"), None).unwrap();
-            let prompt = library.edit(id, None, None, Some("new text")).unwrap();
+            library.edit(id, Some("New"), None, None, None).unwrap();
+            library.edit(id, None, Some("new"), None, None).unwrap();
+            let prompt = library
+                .edit(id, None, None, None, Some("new text"))
+                .unwrap();
 
             assert_eq!(prompt.title.as_deref(), Some("New"));
             assert_eq!(prompt.tags, ["new"]);
@@ -421,26 +494,40 @@ mod tests {
         #[test]
         fn removes_the_title_when_given_an_empty_one() {
             let library = library();
-            let id = library.add(Some("Old"), "", "text").unwrap().id;
-            assert_eq!(library.edit(id, Some(""), None, None).unwrap().title, None);
+            let id = library.add(Some("Old"), "", None, "text").unwrap().id;
+            assert_eq!(
+                library.edit(id, Some(""), None, None, None).unwrap().title,
+                None
+            );
         }
 
         #[test]
         fn removes_the_tags_when_given_blank_ones() {
             let library = library();
-            let id = library.add(None, "git", "text").unwrap().id;
-            let prompt = library.edit(id, None, Some(" "), None).unwrap();
+            let id = library.add(None, "git", None, "text").unwrap().id;
+            let prompt = library.edit(id, None, Some(" "), None, None).unwrap();
             assert_eq!(prompt.tags, [""; 0]);
+        }
+
+        #[test]
+        fn replaces_the_choices_or_keeps_them() {
+            let library = library();
+            let id = library.add(None, "", None, "text").unwrap().id;
+            let (some, none) = (where_choice(), Choices::default());
+            for (new, saved) in [(Some(&some), &some), (None, &some), (Some(&none), &none)] {
+                let prompt = library.edit(id, None, None, new, None).unwrap();
+                assert_eq!(&prompt.choices, saved);
+            }
         }
 
         #[test]
         fn leaves_the_copy_count_alone() {
             let library = library();
-            let id = library.add(None, "", "text").unwrap().id;
-            copied(&library, id, None);
+            let id = library.add(None, "", None, "text").unwrap().id;
+            copied(&library, id, SAVED);
             assert_eq!(
                 library
-                    .edit(id, None, None, Some("new text"))
+                    .edit(id, None, None, None, Some("new text"))
                     .unwrap()
                     .copy_count,
                 1
@@ -450,9 +537,12 @@ mod tests {
         #[test]
         fn rejects_blank_text() {
             let library = library();
-            let id = library.add(None, "", "text").unwrap().id;
+            let id = library.add(None, "", None, "text").unwrap().id;
             assert_eq!(
-                library.edit(id, None, None, Some("\n")).unwrap_err().code(),
+                library
+                    .edit(id, None, None, None, Some("\n"))
+                    .unwrap_err()
+                    .code(),
                 "empty_text"
             );
             assert_eq!(library.show(id).unwrap().body, "text");
@@ -465,7 +555,7 @@ mod tests {
         #[test]
         fn returns_the_prompt_and_removes_it() {
             let library = library();
-            let prompt = library.add(Some("Title"), "", "text").unwrap();
+            let prompt = library.add(Some("Title"), "", None, "text").unwrap();
             assert_eq!(library.delete(prompt.id).unwrap(), prompt);
             assert_eq!(library.list("", "").unwrap(), []);
         }
@@ -473,9 +563,9 @@ mod tests {
         #[test]
         fn never_frees_the_id_for_reuse() {
             let library = library();
-            let first = library.add(None, "", "first").unwrap().id;
+            let first = library.add(None, "", None, "first").unwrap().id;
             library.delete(first).unwrap();
-            assert_ne!(library.add(None, "", "second").unwrap().id, first);
+            assert_ne!(library.add(None, "", None, "second").unwrap().id, first);
         }
     }
 
@@ -486,38 +576,57 @@ mod tests {
         fn puts_the_most_copied_first_and_breaks_ties_by_newest() {
             let library = library();
             let [first, second, third] =
-                ["one", "two", "three"].map(|body| library.add(None, "", body).unwrap().id);
-            copied(&library, first, None);
+                ["one", "two", "three"].map(|body| library.add(None, "", None, body).unwrap().id);
+            copied(&library, first, SAVED);
             assert_eq!(ids(&library.list("", "").unwrap()), [first, third, second]);
         }
 
         #[test]
         fn keeps_only_prompts_with_all_the_given_tags() {
             let library = library();
-            let both = library.add(None, "git review", "diff").unwrap().id;
-            let git = library.add(None, "git", "diff").unwrap().id;
-            library.add(None, "github", "git review diff").unwrap();
+            let both = library.add(None, "git review", None, "diff").unwrap().id;
+            let git = library.add(None, "git", None, "diff").unwrap().id;
+            library
+                .add(None, "github", None, "git review diff")
+                .unwrap();
             assert_eq!(ids(&library.list("", "Git").unwrap()), [git, both]);
             assert_eq!(ids(&library.list("", "git, review").unwrap()), [both]);
             assert_eq!(library.list("zzz", "git").unwrap(), []);
         }
 
         #[test]
+        fn finds_the_default_of_a_choice() {
+            let library = library();
+            library
+                .add(None, "", Some(&where_choice()), "Look at {{Where}} now")
+                .unwrap();
+            let found = |query| library.list(query, "").unwrap().len();
+            assert_eq!(found(r"'at\ this\ repo\ now"), 1);
+            assert_eq!(found("'{{"), 0);
+        }
+
+        #[test]
         fn puts_the_most_relevant_first_when_searching() {
             let library = library();
-            let close = library.add(Some("Commit message"), "", "text").unwrap().id;
-            let loose = library.add(None, "", "come to my next visit").unwrap().id;
-            library.add(None, "", "unrelated").unwrap();
-            copied(&library, loose, None);
+            let close = library
+                .add(Some("Commit message"), "", None, "text")
+                .unwrap()
+                .id;
+            let loose = library
+                .add(None, "", None, "come to my next visit")
+                .unwrap()
+                .id;
+            library.add(None, "", None, "unrelated").unwrap();
+            copied(&library, loose, SAVED);
             assert_eq!(ids(&library.list("commit", "").unwrap()), [close, loose]);
         }
 
         #[test]
         fn puts_the_most_copied_first_among_equally_relevant() {
             let library = library();
-            let first = library.add(None, "", "review one").unwrap().id;
-            let second = library.add(None, "", "review two").unwrap().id;
-            copied(&library, first, None);
+            let first = library.add(None, "", None, "review one").unwrap().id;
+            let second = library.add(None, "", None, "review two").unwrap().id;
+            copied(&library, first, SAVED);
             assert_eq!(ids(&library.list("review", "").unwrap()), [first, second]);
         }
     }
@@ -528,26 +637,55 @@ mod tests {
         #[test]
         fn copies_the_saved_text_and_counts_it() {
             let library = library();
-            let id = library.add(None, "", "saved").unwrap().id;
-            assert_eq!(copied(&library, id, None), "saved");
+            let id = library.add(None, "", None, "saved").unwrap().id;
+            assert_eq!(copied(&library, id, SAVED), "saved");
             assert_eq!(library.show(id).unwrap().copy_count, 1);
         }
 
         #[test]
         fn copies_a_draft_without_saving_it() {
             let library = library();
-            let id = library.add(None, "", "saved").unwrap().id;
-            assert_eq!(copied(&library, id, Some("draft")), "draft");
+            let id = library.add(None, "", None, "saved").unwrap().id;
+            assert_eq!(copied(&library, id, Text::Draft("draft")), "draft");
             let prompt = library.show(id).unwrap();
             assert_eq!((prompt.body.as_str(), prompt.copy_count), ("saved", 1));
         }
 
         #[test]
+        fn fills_in_the_saved_text_and_not_a_draft() {
+            let library = library();
+            let id = library
+                .add(None, "", Some(&where_choice()), "Fix {{Where}}")
+                .unwrap()
+                .id;
+            let pick = "Where=the docs".parse().unwrap();
+            assert_eq!(copied(&library, id, SAVED), "Fix this repo");
+            assert_eq!(copied(&library, id, Text::Saved(&[pick])), "Fix the docs");
+            assert_eq!(copied(&library, id, Text::Draft("{{Where}}")), "{{Where}}");
+            assert_eq!(library.show(id).unwrap().body, "Fix {{Where}}");
+        }
+
+        #[test]
+        fn needs_a_value_before_it_sets_the_clipboard() {
+            let library = library();
+            let ticket = r#"[{"name": "Ticket"}]"#.parse().unwrap();
+            let id = library
+                .add(None, "", Some(&ticket), "Fix {{Ticket}}")
+                .unwrap()
+                .id;
+            let error = library
+                .copy(id, SAVED, |_| panic!("the clipboard was set"))
+                .unwrap_err();
+            assert_eq!(error.code(), "missing_value");
+            assert_eq!(library.show(id).unwrap().copy_count, 0);
+        }
+
+        #[test]
         fn does_not_count_a_failed_copy() {
             let library = library();
-            let id = library.add(None, "", "saved").unwrap().id;
+            let id = library.add(None, "", None, "saved").unwrap().id;
             let error = library
-                .copy(id, None, |_| {
+                .copy(id, SAVED, |_| {
                     Err(arboard::Error::ClipboardNotSupported.into())
                 })
                 .unwrap_err();
@@ -558,7 +696,7 @@ mod tests {
         #[test]
         fn leaves_the_clipboard_alone_when_the_prompt_is_gone() {
             let error = library()
-                .copy(7, Some("draft"), |_| panic!("the clipboard was set"))
+                .copy(7, Text::Draft("draft"), |_| panic!("the clipboard was set"))
                 .unwrap_err();
             assert_eq!(error.code(), "not_found");
         }
@@ -566,9 +704,9 @@ mod tests {
         #[test]
         fn rejects_a_blank_draft() {
             let library = library();
-            let id = library.add(None, "", "saved").unwrap().id;
+            let id = library.add(None, "", None, "saved").unwrap().id;
             let error = library
-                .copy(id, Some(""), |_| panic!("the clipboard was set"))
+                .copy(id, Text::Draft(""), |_| panic!("the clipboard was set"))
                 .unwrap_err();
             assert_eq!(error.code(), "empty_text");
         }
@@ -579,7 +717,7 @@ mod tests {
         let library = library();
         for result in [
             library.show(7),
-            library.edit(7, None, None, None),
+            library.edit(7, None, None, None, None),
             library.delete(7),
         ] {
             assert_eq!(result.unwrap_err().code(), "not_found");
@@ -616,15 +754,16 @@ mod tests {
         let prompt = library.show(3).unwrap();
         assert_eq!(library.list("", "").unwrap(), [prompt]);
         library
-            .copy(3, None, |_| {
+            .copy(3, SAVED, |_| {
                 Err(arboard::Error::ClipboardNotSupported.into())
             })
             .unwrap_err();
         assert_eq!(fs::read(&path).unwrap(), before);
 
-        let prompt = library.edit(3, None, Some("git"), None).unwrap();
+        let prompt = library.edit(3, None, Some("git"), None, None).unwrap();
         assert_eq!((&*prompt.label, &*prompt.body), ("Review", "Find bugs."));
         assert_eq!((prompt.copy_count, &*prompt.tags), (5, &["git".into()][..]));
+        assert_eq!(prompt.choices, Choices::default());
 
         // What a version 1 `cuecard` still writes if it was waiting meanwhile.
         older
@@ -634,23 +773,44 @@ mod tests {
             )
             .unwrap();
         assert_eq!(library.show(3).unwrap().tags, ["git"]);
-        assert_eq!(library.show(4).unwrap().tags, [""; 0]);
+        let added = library.show(4).unwrap();
+        assert_eq!((added.tags, added.choices), (vec![], Choices::default()));
+    }
+
+    #[test]
+    fn an_upgrade_keeps_the_tags() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("library.sqlite3");
+        older_library(&path)
+            .execute_batch(
+                "ALTER TABLE prompts ADD COLUMN tags TEXT NOT NULL DEFAULT '';
+                 UPDATE prompts SET tags = 'git';
+                 PRAGMA user_version = 2;",
+            )
+            .unwrap();
+        let library = Library::open(&path).unwrap();
+        assert_eq!(library.show(3).unwrap().tags, ["git"]);
+        let prompt = library
+            .edit(3, None, None, Some(&where_choice()), None)
+            .unwrap();
+        assert_eq!((&*prompt.tags, prompt.copy_count), (&["git".into()][..], 5));
+        assert_eq!(prompt.choices, where_choice());
     }
 
     #[test]
     fn a_change_that_waited_for_a_newer_version_is_not_made() {
         let library = library();
-        let id = library.add(None, "", "text").unwrap().id;
+        let id = library.add(None, "", None, "text").unwrap().id;
         let newer = SCHEMA_VERSION + 1;
         library
             .connection
             .pragma_update(None, "user_version", newer)
             .unwrap();
         for result in [
-            library.add(None, "", "more"),
-            library.edit(id, None, None, Some("new text")),
+            library.add(None, "", None, "more"),
+            library.edit(id, None, None, None, Some("new text")),
             library.delete(id),
-            library.copy(id, None, |_| panic!("the clipboard was set")),
+            library.copy(id, SAVED, |_| panic!("the clipboard was set")),
         ] {
             assert!(matches!(result, Err(Error::NewerLibrary)));
         }
@@ -675,7 +835,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("library.sqlite3");
         let library = Library::open(&path).unwrap();
-        let id = library.add(None, "", "text").unwrap().id;
+        let id = library.add(None, "", None, "text").unwrap().id;
         // A reader lets another connection start a write but not commit it.
         let reader = Connection::open(&path).unwrap();
         reader
@@ -684,10 +844,10 @@ mod tests {
         library.connection.busy_timeout(Duration::ZERO).unwrap();
 
         for result in [
-            library.add(None, "", "more"),
-            library.edit(id, None, None, None),
+            library.add(None, "", None, "more"),
+            library.edit(id, None, None, None, None),
             library.delete(id),
-            library.copy(id, None, |_| panic!("the clipboard was set")),
+            library.copy(id, SAVED, |_| panic!("the clipboard was set")),
         ] {
             assert_eq!(result.unwrap_err().code(), "library");
         }
