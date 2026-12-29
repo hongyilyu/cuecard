@@ -2,7 +2,7 @@ import { Action, ActionPanel, Icon, List, PopToRootType, showHUD, useNavigation 
 import { showFailureToast, usePromise } from "@raycast/utils";
 import { useState } from "react";
 
-import { copy, fill, list, openChoices, type Prompt, type Words } from "./cuecard";
+import { copy, fill, list, openChoices, type Prompt } from "./cuecard";
 import { PickForm } from "./pick-form";
 
 // The empty list says what went wrong.
@@ -46,7 +46,7 @@ export default function SearchPrompts() {
 function Item({ prompt }: { prompt: Prompt }) {
   const { push } = useNavigation();
   const choices = openChoices(prompt);
-  const pick = () => push(<PickForm prompt={prompt} choices={choices} onCopy={(words) => copyAndClose(prompt, words)} />);
+  const pick = () => push(<PickForm prompt={prompt} choices={choices} onCopy={(text) => copyAndClose(prompt, text)} />);
   const needsWords = choices.some((choice) => choice.default === null);
   const copyAsIs = () => (needsWords ? pick() : copyAndClose(prompt));
 
@@ -55,7 +55,7 @@ function Item({ prompt }: { prompt: Prompt }) {
       title={prompt.label}
       detail={
         <List.Item.Detail
-          markdown={plain(fill(prompt, {}))}
+          markdown={plain(fill(prompt))}
           metadata={
             <List.Item.Detail.Metadata>
               {prompt.tags.length > 0 && (
@@ -74,7 +74,7 @@ function Item({ prompt }: { prompt: Prompt }) {
         <ActionPanel>
           {choices.length > 0 && <Action title="Choose Values" icon={Icon.BulletPoints} onAction={pick} />}
           <Action
-            title={choices.length > 0 ? "Copy with Defaults" : "Copy"}
+            title={choices.length > 0 && !needsWords ? "Copy with Defaults" : "Copy"}
             icon={Icon.Clipboard}
             onAction={copyAsIs}
           />
@@ -84,9 +84,9 @@ function Item({ prompt }: { prompt: Prompt }) {
   );
 }
 
-async function copyAndClose(prompt: Prompt, words: Words = {}) {
+async function copyAndClose(prompt: Prompt, text?: string) {
   try {
-    await copy(prompt.id, words);
+    await copy(prompt.id, text);
   } catch (error) {
     await showFailureToast(error, { title: "Couldn't copy the prompt" });
     return;

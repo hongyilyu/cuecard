@@ -824,9 +824,6 @@ impl Launcher {
         let card = Card::Saved(prompt.id);
         let picks = self.picks.get(&card).cloned().unwrap_or_default();
         if let Some(choice) = missing(&prompt.body, &prompt.choices, &picks) {
-            if self.selected != Some(card) {
-                self.pick(card, window, cx);
-            }
             self.ask_for(&choice.name, window, cx);
             return;
         }

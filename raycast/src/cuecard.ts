@@ -24,7 +24,7 @@ export interface Choice {
 }
 
 /** The words for each choice, by its name. */
-export type Words = Record<string, string>;
+export type Words = Map<string, string>;
 
 // Raycast doesn't get the PATH your terminal has. The app comes first because its
 // window uses the command inside it too.
@@ -40,14 +40,15 @@ const exec = promisify(execFile);
 const PLACE = /\{\{(?!\{)((?:(?!\{\{|\}\})[^])*)\}\}/g;
 
 /** Prompts matching `query` that have `tag`, best first. Blank ones match everything. */
-export function list(query: string, tag: string): Promise<Prompt[]> {
-  return run("list", "--query", query, "--tags", tag);
+export async function list(query: string, tag: string): Promise<Prompt[]> {
+  const prompts = await run<Prompt[]>(["list", "--query", query, "--tags", tag]);
+  // A Cuecard from before choices has none.
+  return prompts.map((prompt) => ({ ...prompt, choices: prompt.choices ?? [] }));
 }
 
-/** Puts the prompt on the clipboard and counts the copy. Takes the defaults for the rest. */
-export function copy(id: number, words: Words): Promise<Prompt> {
-  const set = Object.entries(words).map(([name, value]) => `--set=${name}=${value}`);
-  return run("copy", String(id), ...set);
+/** Puts the prompt, or `text` made from it, on the clipboard and counts the copy. */
+export function copy(id: number, text?: string): Promise<Prompt> {
+  return run(["copy", String(id), ...(text === undefined ? [] : ["--stdin"])], text);
 }
 
 /** The choices that the text names. */
@@ -56,18 +57,20 @@ export function openChoices({ body, choices }: Prompt): Choice[] {
   return choices.filter((choice) => names.has(choice.name));
 }
 
-/** The text with the words in it, or else the default or the name of the choice. */
-export function fill({ body, choices }: Prompt, words: Words): string {
+/** The text with the words in it. Shows the name of a choice where they are empty. */
+export function fill({ body, choices }: Prompt, words: Words = new Map()): string {
   return body.replace(PLACE, (place, name: string) => {
     const choice = choices.find((choice) => choice.name === name.trim());
-    return choice ? words[choice.name] || choice.default || choice.name : place;
+    return choice ? (words.get(choice.name) ?? choice.default) || choice.name : place;
   });
 }
 
-async function run<T>(...args: string[]): Promise<T> {
+async function run<T>(args: string[], input = ""): Promise<T> {
   const program = PLACES.find((place) => existsSync(place)) ?? "cuecard";
   try {
-    const { stdout } = await exec(program, args, { maxBuffer: Infinity });
+    const running = exec(program, args, { maxBuffer: Infinity });
+    running.child.stdin?.end(input);
+    const { stdout } = await running;
     return JSON.parse(stdout);
   } catch (error) {
     const { code, stderr } = error as { code?: unknown; stderr?: string };

@@ -288,7 +288,7 @@ impl Launcher {
         let pick = option_button(ElementId::Name(id("option")), words.clone(), on, palette)
             .aria_toggled(on.into())
             // Words that may not fit.
-            .when(self.width(option, window) > px(300.), |pick| {
+            .when(self.width(option, window) > px(200.), |pick| {
                 pick.tooltip(tooltip(words, palette))
             })
             .on_click(on_click(Self::pick_option));
@@ -361,13 +361,20 @@ impl Launcher {
                 row.bg(palette.hover)
             })
             .child(
-                field(&row.name, "Name", NAMES, px(8.), palette, cx)
-                    .max_w(NAMES)
-                    .flex_none()
-                    .bg(transparent_black())
-                    .border_1()
-                    .border_color(if accepted { palette.line } else { palette.red })
-                    .text_color(palette.secondary),
+                field(
+                    &row.name,
+                    format!("Name of {name}"),
+                    NAMES,
+                    px(8.),
+                    palette,
+                    cx,
+                )
+                .max_w(NAMES)
+                .flex_none()
+                .bg(transparent_black())
+                .border_1()
+                .border_color(if accepted { palette.line } else { palette.red })
+                .text_color(palette.secondary),
             )
             .child(
                 div()

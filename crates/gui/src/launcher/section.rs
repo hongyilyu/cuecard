@@ -46,12 +46,11 @@ struct Row {
 /// A new name is used as you type it. On the way it can be one that the text has in braces
 /// for another reason, so every step starts from the text as it was.
 struct Renaming {
-    /// What the name was when you came to the field.
-    from: String,
+    /// The choice when you came to the field.
+    from: Choice,
     before: String,
-    /// Where that named the choice.
-    places: Vec<Range<usize>>,
     after: String,
+    /// Where that names the choice.
     places_after: Vec<Range<usize>>,
 }
 
@@ -93,18 +92,20 @@ impl Launcher {
         picks.cloned().unwrap_or_default()
     }
 
-    /// The fields on screen, top to bottom.
-    fn entries(&self, cx: &App) -> Vec<&Entry> {
+    /// The fields on screen, top to bottom, and which row each is in.
+    fn entries(&self, cx: &App) -> Vec<(usize, &Entry)> {
         if Self::folded(cx) {
             return Vec::new();
         }
         match &self.section.rows {
-            Some(rows) => rows.iter().flat_map(Row::entries).collect(),
+            Some(rows) => iter::zip(0.., rows)
+                .flat_map(|(row, it)| it.entries().map(move |entry| (row, entry)))
+                .collect(),
             None => {
                 let choices = iter::zip(&self.section.choices, self.used(cx));
-                let shown = choices.filter(|(_, used)| *used);
-                shown
-                    .filter_map(|(it, _)| self.section.others.get(&it.name))
+                let shown = choices.filter(|(_, used)| *used).map(|(choice, _)| choice);
+                iter::zip(0.., shown)
+                    .filter_map(|(row, it)| Some((row, self.section.others.get(&it.name)?)))
                     .collect()
             }
         }
@@ -323,9 +324,8 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) {
         let next = self.entry_with_keyboard(window, cx).map_or(0, |at| at + 1);
-        match self.entries(cx).get(next) {
-            Some(entry) => self.focus_entry(&entry.input, window, cx),
-            None => self.edit_text(&EditText, window, cx),
+        if !self.focus_nth(next, window, cx) {
+            self.edit_text(&EditText, window, cx);
         }
     }
 
@@ -335,11 +335,19 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let at = self.entry_with_keyboard(window, cx);
-        match at.and_then(|at| self.entries(cx).into_iter().nth(at.checked_sub(1)?)) {
-            Some(entry) => self.focus_entry(&entry.input, window, cx),
-            None => self.edit_title(&EditTitle, window, cx),
+        let at = self.entry_with_keyboard(window, cx).unwrap_or_default();
+        if at == 0 || !self.focus_nth(at - 1, window, cx) {
+            self.edit_title(&EditTitle, window, cx);
         }
+    }
+
+    fn focus_nth(&self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(&(row, entry)) = self.entries(cx).get(at) else {
+            return false;
+        };
+        self.section.scroll.scroll_to_item(row);
+        self.focus_entry(&entry.input, window, cx);
+        true
     }
 
     /// You are typing words for this copy.
@@ -349,7 +357,7 @@ impl Launcher {
 
     fn entry_with_keyboard(&self, window: &Window, cx: &App) -> Option<usize> {
         let mut entries = self.entries(cx).into_iter();
-        entries.position(|entry| entry.input.focus_handle(cx).is_focused(window))
+        entries.position(|(_, entry)| entry.input.focus_handle(cx).is_focused(window))
     }
 
     /// Turns the choices into fields to change them in.
@@ -450,14 +458,16 @@ impl Launcher {
         let mut others = iter::zip(0.., &self.section.choices).filter(|(other, _)| *other != at);
         let problem = if others.any(|(_, choice)| choice.name == typed) {
             Some(format!("There is already a “{typed}”"))
+        } else if typed.is_empty() {
+            Some("Names can’t be blank".to_owned())
         } else if typed.contains(['{', '}', '=']) {
             Some("Names can’t have { } or = in them".to_owned())
         } else {
             None
         };
-        let name = if typed.is_empty() || problem.is_some() {
+        let name = if problem.is_some() {
             let row = self.section.rows.as_ref().and_then(|rows| rows.get(at));
-            row.and_then(|row| Some(row.renaming.as_ref()?.from.clone()))
+            row.and_then(|row| Some(row.renaming.as_ref()?.from.name.clone()))
         } else {
             Some(typed)
         };
@@ -478,23 +488,23 @@ impl Launcher {
         let text = self.text.read(cx).value().to_string();
         let row = self.section.rows.as_mut().and_then(|rows| rows.get_mut(at));
         let renaming = row.and_then(|row| row.renaming.take());
-        let mut renaming = renaming.filter(|it| it.after == text).unwrap_or_else(|| {
-            let places = places(&text, slice::from_ref(&old)).into_iter();
-            let places: Vec<_> = places.map(|(place, _)| place).collect();
-            Renaming {
-                from: old.name,
+        let mut renaming = renaming
+            .filter(|it| it.after == text)
+            .unwrap_or_else(|| Renaming {
+                places_after: places_of(&text, &old),
+                from: old,
                 before: text.clone(),
-                places_after: places.clone(),
-                places,
                 after: text,
-            }
-        });
-        let (after, places_after) = if name == renaming.from {
-            (renaming.before.clone(), renaming.places.clone())
+            });
+        let places = places_of(&renaming.before, &renaming.from);
+        let (after, places_after) = if name == renaming.from.name {
+            (renaming.before.clone(), places)
         } else {
             let placeholder = self.section.choices[at].placeholder();
-            let words = renaming.places.iter().map(|it| (it.clone(), &*placeholder));
-            put(&renaming.before, words)
+            put(
+                &renaming.before,
+                places.into_iter().map(|it| (it, &*placeholder)),
+            )
         };
         self.set_text(&after, &renaming.places_after, &places_after, window, cx);
         renaming.after = after;
@@ -539,8 +549,7 @@ impl Launcher {
         let choice = self.section.choices.remove(at);
         let picks = self.picks_here();
         let text = self.text.read(cx).value();
-        let places = places(&text, slice::from_ref(&choice)).into_iter();
-        let places: Vec<_> = places.map(|(place, _)| place).collect();
+        let places = places_of(&text, &choice);
         let words = places.iter().map(|it| (it.clone(), choice.shown(&picks)));
         let (text, places_after) = put(&text, words);
         self.set_text(&text, &places, &places_after, window, cx);
@@ -601,7 +610,11 @@ impl Launcher {
         let choice = Choice {
             name: (1..)
                 .map(|number| format!("Value {number}"))
-                .find(|name| self.section.choices.iter().all(|it| it.name != *name))
+                .find(|name| {
+                    let taken = self.section.choices.iter().any(|it| it.name == *name);
+                    // Braces that are there already must not turn into this value.
+                    !taken && !text.value().contains(name)
+                })
                 .unwrap_or_default(),
             options: option.iter().cloned().collect(),
             default: option,
@@ -661,4 +674,9 @@ impl Launcher {
         cx.write_to_clipboard(ClipboardItem::new_string(copied.join("\n")));
         cx.stop_propagation();
     }
+}
+
+fn places_of(text: &str, choice: &Choice) -> Vec<Range<usize>> {
+    let places = places(text, slice::from_ref(choice)).into_iter();
+    places.map(|(place, _)| place).collect()
 }

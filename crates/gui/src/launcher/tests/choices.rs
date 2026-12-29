@@ -240,7 +240,8 @@ fn follow_a_new_name_in_the_text(cx: &mut TestAppContext) {
         assert!(failure(&launcher, cx).is_some(), "{unusable}");
         assert!(!has_drafts(&launcher, cx), "the name is what it was");
     }
-    press("primary-a", cx);
+    press("primary-a backspace", cx);
+    assert!(failure(&launcher, cx).is_some());
     cx.simulate_input("Place");
     assert_eq!(
         shown(&launcher, cx),
@@ -588,4 +589,38 @@ fn leave_room_for_the_text_in_a_small_window(cx: &mut TestAppContext) {
     let text = launcher.read_with(cx, |it, cx| it.text.read(cx).input_bounds());
     assert!(text.size.height > px(40.), "{text:?}");
     assert!(cx.debug_bounds("Copy").unwrap().bottom() < px(320.));
+}
+
+#[gpui::test]
+fn come_into_view_with_the_keyboard(cx: &mut TestAppContext) {
+    let choices = [1, 2, 3, 4, 5, 6, 7, 8].map(|number| choice(&format!("Place {number}"), &[]));
+    let library = library(&choices);
+    let text = choices.each_ref().map(Choice::placeholder).join(" ");
+    library.edit_elsewhere(1, None, None, Some(&text)).unwrap();
+    let (_, cx) = open(library, cx);
+    let place = |name: &'static str, cx: &mut VisualTestContext| {
+        let head = cx.debug_bounds("Edit choices").unwrap();
+        cx.debug_bounds(name).unwrap().center().y - head.bottom()
+    };
+
+    press("tab tab tab tab tab tab tab tab tab", cx);
+    assert!(place("Place 8", cx) < px(210.), "it is below the section");
+    press(
+        "shift-tab shift-tab shift-tab shift-tab shift-tab shift-tab shift-tab",
+        cx,
+    );
+    assert!(place("Place 1", cx) > px(0.), "it is above the section");
+}
+
+#[gpui::test]
+fn never_take_a_name_that_is_in_the_text(cx: &mut TestAppContext) {
+    let library = FakeLibrary::with(&[(None, "Use JSON for {{Value 1}}.")]);
+    let (launcher, cx) = open(library.clone(), cx);
+
+    select(&launcher, 4..8, cx);
+    click_on(NEW, cx);
+    cx.simulate_input("Format");
+    press("primary-s", cx);
+
+    assert_eq!(saved(&library).body, "Use {{Format}} for {{Value 1}}.");
 }
