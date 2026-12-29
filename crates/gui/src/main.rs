@@ -135,7 +135,7 @@ async fn serve(mut requests: UnboundedReceiver<Request>, cx: &mut AsyncApp) {
         });
         next = match answer {
             Some(Answer::Done) => None,
-            Some(Answer::Replace(session)) => Some(session),
+            Some(Answer::Replace(session)) => Some(*session),
             None => Some(Session::default()),
         };
     }

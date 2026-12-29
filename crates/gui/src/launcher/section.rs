@@ -144,11 +144,8 @@ impl Launcher {
 
     /// Call when fields went away. Keys go nowhere when the one that had the keyboard did.
     fn keep_keyboard(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let fields = [&self.search, &self.title, &self.tags];
-        let has_keyboard = fields
-            .iter()
-            .any(|it| it.focus_handle(cx).is_focused(window))
-            || self.text.focus_handle(cx).is_focused(window)
+        let has_keyboard = self.search.focus_handle(cx).is_focused(window)
+            || self.in_page(window, cx)
             || self.entry_with_keyboard(window, cx).is_some();
         if !has_keyboard {
             self.search
@@ -371,6 +368,7 @@ impl Launcher {
             }
         });
         self.section.rows = Some(rows.collect());
+        self.set_editing(true, cx);
         self.section.others.clear();
         self.unfold(cx);
         self.keep_keyboard(window, cx);

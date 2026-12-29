@@ -47,6 +47,7 @@ actions!(
         SelectNext,
         PreviousTag,
         NextTag,
+        Edit,
         EditSearch,
         EditTitle,
         EditText,
@@ -85,6 +86,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(primary!("n"), NewPrompt, Some("Launcher")),
         KeyBinding::new(primary!("shift-backspace"), Delete, Some("Launcher")),
         KeyBinding::new(primary!("f"), EditSearch, Some("Launcher")),
+        KeyBinding::new(primary!("e"), Edit, Some("Launcher")),
         KeyBinding::new(primary!("t"), EditTags, Some("Launcher")),
         KeyBinding::new("ctrl-tab", NextTag, Some("Launcher")),
         KeyBinding::new("ctrl-shift-tab", PreviousTag, Some("Launcher")),
@@ -153,7 +155,7 @@ pub enum Request {
 pub enum Answer {
     Done,
     /// This window can't come to the front, so open another to take over.
-    Replace(Session),
+    Replace(Box<Session>),
 }
 
 /// What a window starts with.
@@ -170,8 +172,9 @@ pub struct Session {
 /// Where you were in the previous window.
 struct Place {
     card: Card,
-    /// The field you were typing in and what was selected there. `None` is the search.
+    /// The field you were in and what was selected there. `None` is the search.
     caret: Option<(Field, Range<usize>)>,
+    editing: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -197,6 +200,9 @@ pub struct Launcher {
     has_tags: bool,
     /// The card on the right. Nothing is selected when a search finds nothing.
     selected: Option<Card>,
+    /// You asked to change that card. Until then its fields only show what is in them, so
+    /// that a stray key does nothing. Always on while the card has a draft.
+    editing: bool,
     /// Changes that aren't saved. They last until the window closes.
     drafts: HashMap<Card, Draft>,
     /// The words you picked for copying. They last as long, but aren't changes.
@@ -294,7 +300,11 @@ impl Launcher {
                 if !window.is_window_active() {
                     this.behind = Some(Instant::now());
                 } else if this.behind.take().is_some() {
-                    let place = this.selected.map(|card| Place { card, caret: None });
+                    let place = this.selected.map(|card| Place {
+                        card,
+                        caret: None,
+                        editing: this.editing,
+                    });
                     this.find(place, window, cx);
                     this.stay = true;
                 }
@@ -318,6 +328,7 @@ impl Launcher {
             has_tags: session.filter.is_some(),
             filter: session.filter,
             selected: None,
+            editing: false,
             drafts: session.drafts,
             picks: session.picks,
             failure: None,
@@ -372,14 +383,18 @@ impl Launcher {
             } else {
                 None
             };
-            return Answer::Replace(Session {
+            return Answer::Replace(Box::new(Session {
                 size: Some(window.window_bounds().get_bounds().size),
                 query: self.search.read(cx).value().to_string(),
                 filter: self.filter.take(),
-                place: self.selected.map(|card| Place { card, caret }),
+                place: self.selected.map(|card| Place {
+                    card,
+                    caret,
+                    editing: self.editing,
+                }),
                 drafts: mem::take(&mut self.drafts),
                 picks: mem::take(&mut self.picks),
-            });
+            }));
         }
         window.activate_window();
         cx.activate(true);
@@ -513,6 +528,7 @@ impl Launcher {
     fn select(&mut self, card: Option<Card>, window: &mut Window, cx: &mut Context<Self>) {
         self.confirming_delete = false;
         self.selected = card;
+        self.set_editing(self.unsaved().is_some(), cx);
         // Setting a field's value this way isn't an edit: it sends no change and
         // starts a new undo history.
         let content = card.map(|card| self.content(card)).unwrap_or_default();
@@ -567,6 +583,7 @@ impl Launcher {
 
     fn go_to(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
         self.select(Some(place.card), window, cx);
+        self.set_editing(self.editing || place.editing, cx);
         match place.caret {
             Some((Field::Title, range)) => self.title.update(cx, |title, cx| {
                 title.focus(window, cx);
@@ -661,9 +678,42 @@ impl Launcher {
         if let Some(draft) = draft.unsaved(self.prompt(card), &saving) {
             self.drafts.insert(card, draft);
         }
+        self.set_editing(true, cx);
         self.failure = None;
         self.confirming_delete = false;
         cx.notify();
+    }
+
+    fn set_editing(&mut self, editing: bool, cx: &mut Context<Self>) {
+        self.editing = editing;
+        for field in [&self.title, &self.tags] {
+            field.update(cx, |field, cx| field.set_readonly(!editing, cx));
+        }
+        self.text
+            .update(cx, |text, cx| text.set_readonly(!editing, cx));
+        cx.notify();
+    }
+
+    /// Lets you type where the caret is on the right, or else in the text.
+    fn edit(&mut self, _: &Edit, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected.is_none() {
+            return;
+        }
+        self.confirming_delete = false;
+        self.set_editing(true, cx);
+        if !self.in_page(window, cx) {
+            self.edit_text(&EditText, window, cx);
+        }
+    }
+
+    /// The title, the text or the tags have the keyboard.
+    fn in_page(&self, window: &Window, cx: &App) -> bool {
+        let fields = [
+            self.title.focus_handle(cx),
+            self.text.focus_handle(cx),
+            self.tags.focus_handle(cx),
+        ];
+        fields.iter().any(|field| field.is_focused(window))
     }
 
     fn new_prompt(&mut self, _: &NewPrompt, window: &mut Window, cx: &mut Context<Self>) {
@@ -690,12 +740,13 @@ impl Launcher {
 
     fn edit_tags(&mut self, _: &EditTags, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected.is_some() {
+            self.set_editing(true, cx);
             self.tags.update(cx, |tags, cx| tags.focus(window, cx));
         }
     }
 
-    /// The selected card, if you are writing or changing it.
-    fn editing(&self) -> Option<Card> {
+    /// The selected card, if it isn't in the library as you see it.
+    fn unsaved(&self) -> Option<Card> {
         self.selected
             .filter(|card| *card == Card::New || self.drafts.contains_key(card))
     }
@@ -729,7 +780,7 @@ impl Launcher {
     ) {
         // Not when it is done, as you may be typing the next tag by then.
         self.finish_tags(window, cx);
-        let card = self.editing().filter(|card| self.has_text(*card));
+        let card = self.unsaved().filter(|card| self.has_text(*card));
         let Some(card) = card.filter(|_| self.working.is_none()) else {
             return;
         };
@@ -813,7 +864,7 @@ impl Launcher {
             self.copy_when_found = Some(Which::Selected);
             return;
         }
-        if self.editing().is_some() {
+        if self.unsaved().is_some() {
             self.save_then(Self::copy_saved, window, cx);
         } else if let Some(prompt) = self.selected.and_then(|card| self.prompt(card)) {
             self.copy_saved(prompt.clone(), window, cx);
@@ -906,8 +957,8 @@ impl Launcher {
         cx.notify();
     }
 
-    /// One step back: out of the question, then out of your changes, then out of the
-    /// window.
+    /// One step back: out of the question, then out of editing and what you changed, then
+    /// out of the window.
     fn cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
         if self.confirming_delete {
             self.confirming_delete = false;
@@ -915,7 +966,8 @@ impl Launcher {
             return;
         }
         // Changes that are just being saved can't be taken back.
-        let Some(card) = self.editing().filter(|_| self.working.is_none()) else {
+        let editing = self.editing && self.working.is_none();
+        let Some(card) = self.selected.filter(|_| editing) else {
             self.dismiss(&Dismiss, window, cx);
             return;
         };

@@ -60,13 +60,14 @@ with Ctrl+C when the window closes. **Copy** always keeps it.
 | ⌘↵ | Copy and dismiss, from anywhere |
 | ⌘1 to ⌘9 | Copy the prompt with that number in the list and dismiss |
 | ⇥ | Go from the search to the title, then the values you type, then the text |
-| ⌘T | Go to the tags of the prompt. ↵ there saves |
+| ⌘E | Edit the prompt, from where the caret is |
+| ⌘T | Edit the tags of the prompt. ↵ there saves |
 | ⌘F | Go back to the search |
 | ⌃⇥ | List only the prompts with the next tag. ⇧⌃⇥ goes back |
 | ⌘S | Save without copying |
 | ⌘N | Write a new prompt |
 | ⇧⌘⌫, then ↵ | Delete |
-| Esc | Cancel your changes, or else dismiss |
+| Esc | Cancel your changes or stop editing, or else dismiss |
 | ⌘W | Dismiss |
 
 On Linux, use Ctrl for ⌘. If your keyboard needs Shift to type a digit, hold it for
@@ -96,9 +97,9 @@ defaults again.
   also a second time. You can also type its name in the text, as `{{name}}`.
 - **Fold the section away** — Click **Choices**. The line then lists what is picked.
 
-In the text, a value is one piece. Click it to see where to change it, or type to
-replace it with your own words. Changing a name or removing a value starts the undo
-history of the text over.
+In the text, a value is one piece. Click it to see where to change it, or click
+**Edit** and type to replace it with your own words. Changing a name or removing a
+value starts the undo history of the text over.
 
 ## Raycast extension
 
@@ -227,9 +228,12 @@ something else or log out.
   Click one to list only its prompts, and again to list them all. A search then
   looks only at those.
 - The tags of a prompt are below its text.
-- Select a prompt to see its full plain text in the right pane and edit it
-  directly. A pencil in the list marks what isn't saved. **Cancel** drops those
-  changes, and so does closing the window.
+- Select a prompt to see its full plain text in the right pane. Click **Edit** to
+  change it. Before that, a click in the text and a stray key change nothing. The
+  buttons that change its choices start editing too.
+- A pencil in the list marks what isn't saved. **Cancel** drops those changes, and so
+  does closing the window. Editing ends with that, with **Done**, or when you go to
+  another prompt.
 - Choose **Copy** to put the text on the clipboard and dismiss the window. If you
   changed the prompt, this is **Save and Copy**. A successful copy adds one to
   the prompt's count. Browsing and editing leave the count unchanged.

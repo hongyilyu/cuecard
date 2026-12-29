@@ -574,7 +574,7 @@ fn field(
     cx: &mut App,
 ) -> Div {
     let label = label.into();
-    style_field(&entry.input, palette, cx);
+    style_field(&entry.input, palette.amber, palette, cx);
     entry.input.update(cx, |input, _| {
         input.set_accessibility(accessibility(Role::TextInput, label.clone()));
     });

@@ -5,7 +5,7 @@ fn updates_the_prompt_and_its_row(cx: &mut TestAppContext) {
     let library = FakeLibrary::with(PROMPTS);
     let (launcher, cx) = open(library.clone(), cx);
 
-    press("tab", cx);
+    press("tab primary-e", cx);
     cx.simulate_input(" again");
     press("primary-s", cx);
 
@@ -34,7 +34,7 @@ fn ignores_blank_text(cx: &mut TestAppContext) {
     let library = FakeLibrary::with(PROMPTS);
     let (_, cx) = open(library.clone(), cx);
 
-    press("tab tab primary-a backspace primary-s primary-enter", cx);
+    press("primary-e primary-a backspace primary-s primary-enter", cx);
 
     assert_eq!(library.bodies()[0], "Find bugs.");
     assert_eq!(library.copied(), []);
@@ -88,7 +88,7 @@ fn keeps_what_is_undone_meanwhile(cx: &mut TestAppContext) {
     let library = FakeLibrary::with(PROMPTS);
     let (launcher, cx) = open(library.clone(), cx);
 
-    press("tab !", cx);
+    press("tab primary-e !", cx);
     cx.update(|window, cx| window.dispatch_action(Box::new(Save), cx));
     press_without_waiting("backspace", cx);
     cx.run_until_parked();
@@ -148,7 +148,7 @@ fn leaves_a_tag_you_are_typing_in_another_prompt(cx: &mut TestAppContext) {
     let library = FakeLibrary::with(PROMPTS);
     let (launcher, cx) = open(library.clone(), cx);
 
-    press("tab !", cx);
+    press("tab primary-e !", cx);
     cx.update(|window, cx| window.dispatch_action(Box::new(Save), cx));
     for key in ["shift-tab", "down", "primary-t", "r", "e"] {
         press_without_waiting(key, cx);
@@ -185,7 +185,7 @@ fn leaves_no_draft_when_it_fails_and_the_change_was_undone(cx: &mut TestAppConte
     let library = FakeLibrary::with(PROMPTS);
     let (launcher, cx) = open(library.clone(), cx);
 
-    press("tab !", cx);
+    press("tab primary-e !", cx);
     *library.broken.lock().unwrap() = true;
     cx.update(|window, cx| window.dispatch_action(Box::new(Save), cx));
     press_without_waiting("backspace", cx);
@@ -267,7 +267,7 @@ fn keeps_the_draft_when_it_fails(cx: &mut TestAppContext) {
     let library = FakeLibrary::with(PROMPTS);
     let (launcher, cx) = open(library.clone(), cx);
 
-    press("tab tab x", cx);
+    press("primary-e x", cx);
     *library.broken.lock().unwrap() = true;
     press("primary-s", cx);
 

@@ -67,7 +67,7 @@ fn shown(launcher: &Entity<Launcher>, cx: &mut VisualTestContext) -> String {
 }
 
 /// Presses the button with this name.
-fn click_on(button: &str, cx: &mut VisualTestContext) {
+pub fn click_on(button: &str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
     let place = cx.debug_bounds(button.to_owned().leak());
     let place = place.unwrap_or_else(|| panic!("there is no {button}"));
@@ -318,7 +318,7 @@ fn stay_when_taken_out_of_the_text(cx: &mut TestAppContext) {
     let (launcher, cx) = open(library.clone(), cx);
 
     select(&launcher, 13..22, cx);
-    press("backspace", cx);
+    press("primary-e backspace", cx);
     assert_eq!(shown(&launcher, cx), "Find bugs in  for {{Ticket}}.");
     press("primary-z", cx);
     assert_eq!(
@@ -386,6 +386,7 @@ fn unfold_when_you_click_one_in_the_text(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     assert!(cx.debug_bounds("the open PR").is_some());
+    press("primary-e", cx);
     cx.simulate_input("here");
     assert_eq!(shown(&launcher, cx), "Find bugs in here for {{Ticket}}.");
 }
@@ -395,7 +396,7 @@ fn survive_the_prompt_being_deleted_elsewhere(cx: &mut TestAppContext) {
     let library = only_where();
     let (_, cx) = open(library.clone(), cx);
     click_on("the open PR", cx);
-    press("tab !", cx);
+    press("tab primary-e !", cx);
 
     library.delete(1).unwrap();
     cx.update(|window, _| window.activate_window());
@@ -480,7 +481,7 @@ fn added_elsewhere_are_asked_for_too(cx: &mut TestAppContext) {
     let library = only_where();
     let (launcher, cx) = open(library.clone(), cx);
 
-    press("tab !", cx);
+    press("tab primary-e !", cx);
     library
         .edit(
             1,
@@ -522,7 +523,7 @@ fn that_the_text_does_not_name_are_skipped_by_tab(cx: &mut TestAppContext) {
     let library = library(&[choice("Branch", &[])]);
     let (launcher, cx) = open(library, cx);
 
-    press("tab tab", cx);
+    press("primary-e primary-f tab tab", cx);
     cx.simulate_input("Quickly: ");
 
     assert_eq!(page(&launcher, cx).1, format!("Quickly: {TEXT}"));
@@ -552,7 +553,7 @@ fn come_into_view_when_asked_for(cx: &mut TestAppContext) {
 fn that_are_gone_do_not_come_back_with_undo(cx: &mut TestAppContext) {
     let (launcher, cx) = open(only_where(), cx);
     select(&launcher, 13..22, cx);
-    press("backspace", cx);
+    press("primary-e backspace", cx);
 
     click_on("Edit choices", cx);
     click_on("Remove Where, but leave its words in the text", cx);
@@ -573,6 +574,7 @@ fn take_a_name_written_between_braces_that_were_there(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     select(&launcher, 5..5, cx);
+    press("primary-e", cx);
     cx.simulate_input("Where");
     press("right right right primary-f", cx);
 
