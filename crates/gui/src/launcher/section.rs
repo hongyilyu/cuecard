@@ -13,9 +13,9 @@ use gpui_base::input::{InputEvent, InputState};
 
 use super::{
     Card, EditText, EditTitle, Launcher, NextValue, PreviousValue,
-    choices::{Picks, content, fill, places, put},
+    choices::{content, fill, places, put},
 };
-use crate::cli::Choice;
+use crate::cli::{Choice, Picks};
 
 /// The section is folded away. The next window opens like that too.
 struct Folded;

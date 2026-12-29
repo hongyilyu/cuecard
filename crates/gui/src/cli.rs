@@ -1,6 +1,7 @@
 //! Runs the `cuecard` command, which owns the library and the clipboard.
 
 use std::{
+    collections::HashMap,
     env,
     io::{self, Write},
     path::PathBuf,
@@ -33,6 +34,9 @@ pub struct Choice {
     pub default: Option<String>,
 }
 
+/// The words you picked for this copy, by the name of the choice.
+pub type Picks = HashMap<String, String>;
+
 /// What you changed, and only that: saving a new title must not bring back text
 /// that has been changed elsewhere since.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -64,8 +68,9 @@ pub trait Library: Send + Sync + 'static {
     /// Leaves what isn't in the draft as it is.
     fn edit(&self, id: i64, draft: &Draft) -> Result<Prompt, Error>;
     fn delete(&self, id: i64) -> Result<Prompt, Error>;
-    /// Puts `text` on the clipboard and counts the copy, leaving the saved text alone.
-    fn copy(&self, id: i64, text: &str) -> Result<Prompt, Error>;
+    /// Puts the text of the prompt on the clipboard, with the picks in it, and counts the
+    /// copy. The text is the one given here, whatever is saved by now.
+    fn copy(&self, prompt: &Prompt, picks: &Picks) -> Result<Prompt, Error>;
 }
 
 pub struct Cli {
@@ -148,8 +153,19 @@ impl Library for Cli {
         self.run(&["delete", &id.to_string()], "")
     }
 
-    fn copy(&self, id: i64, text: &str) -> Result<Prompt, Error> {
-        self.run(&["copy", &id.to_string(), "--stdin"], text)
+    fn copy(&self, prompt: &Prompt, picks: &Picks) -> Result<Prompt, Error> {
+        let id = prompt.id.to_string();
+        let choices = json!(prompt.choices).to_string();
+        let mut args = vec!["copy", &id, "--stdin", "--choices", &choices];
+        // The command rejects a pick for a choice that is gone, and one can be left over.
+        let known = prompt.choices.iter();
+        let picks: Vec<_> = known
+            .filter_map(|it| Some(format!("{}={}", it.name, picks.get(&it.name)?)))
+            .collect();
+        for pick in &picks {
+            args.extend(["--set", pick]);
+        }
+        self.run(&args, &prompt.body)
     }
 }
 
@@ -212,6 +228,7 @@ if [ "$list" ]; then echo "[$prompt]"; else echo "$prompt"; fi
             options: vec!["this repo".into()],
             default: Some("this repo".into()),
         }]);
+        let json = r#"[{"name":"Where","options":["this repo"],"default":"this repo"}]"#;
         for (changes, args, text) in [
             (
                 Draft {
@@ -238,19 +255,30 @@ if [ "$list" ]; then echo "[$prompt]"; else echo "$prompt"; fi
                 "Find bugs.",
             ),
             (
-                Draft { choices, ..draft() },
-                r#"edit 7 --choices [{"name":"Where","options":["this repo"],"default":"this repo"}]"#,
+                Draft {
+                    choices: choices.clone(),
+                    ..draft()
+                },
+                &format!("edit 7 --choices {json}"),
                 "",
             ),
         ] {
             let edited = cli.edit(7, &changes).unwrap();
             assert_eq!(given(edited), (args.into(), text.into()));
         }
-        let copied = cli.copy(7, "Find bugs.").unwrap();
-        assert_eq!(
-            given(copied),
-            ("copy 7 --stdin".into(), "Find bugs.".into())
-        );
+        let prompt = Prompt {
+            id: 7,
+            title: None,
+            label: "".into(),
+            body: "Find bugs.".into(),
+            tags: Vec::new(),
+            choices: choices.clone().unwrap(),
+            copy_count: 0,
+        };
+        let picks = ["Where", "Gone"].map(|name| (name.into(), "the docs".into()));
+        let copied = cli.copy(&prompt, &picks.into()).unwrap();
+        let args = format!("copy 7 --stdin --choices {json} --set Where=the docs");
+        assert_eq!(given(copied), (args, "Find bugs.".into()));
         assert_eq!(cli.delete(7).unwrap_err().to_string(), "the disk is full");
     }
 

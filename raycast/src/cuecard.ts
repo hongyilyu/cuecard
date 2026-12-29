@@ -10,12 +10,16 @@ export interface Prompt {
   /** What to call the prompt in the list: its title, or else its first non-blank line. */
   label: string;
   body: string;
+  parts: Part[];
   tags: string[];
   choices: Choice[];
   copy_count: number;
 }
 
-/** A part that a prompt leaves open. Its text says where, as `{{name}}`. */
+/** Words of a prompt, or the name of the choice whose value goes there. */
+export type Part = { text: string } | { choice: string };
+
+/** What can go into a `{{name}}` that a prompt leaves open. */
 export interface Choice {
   name: string;
   options: string[];
@@ -23,8 +27,8 @@ export interface Choice {
   default: string | null;
 }
 
-/** The words for each choice, by its name. */
-export type Words = Map<string, string>;
+/** The words you picked, by the name of the choice. */
+export type Picks = Map<string, string>;
 
 // Raycast doesn't get the PATH your terminal has. The app comes first because its
 // window uses the command inside it too.
@@ -36,33 +40,33 @@ const PLACES = [
 
 const exec = promisify(execFile);
 
-// The same places as the command finds: from the last `{{` before a `}}`.
-const PLACE = /\{\{(?!\{)((?:(?!\{\{|\}\})[^])*)\}\}/g;
-
 /** Prompts matching `query` that have `tag`, best first. Blank ones match everything. */
 export async function list(query: string, tag: string): Promise<Prompt[]> {
   const prompts = await run<Prompt[]>(["list", "--query", query, "--tags", tag]);
-  // A Cuecard from before choices has none.
-  return prompts.map((prompt) => ({ ...prompt, choices: prompt.choices ?? [] }));
+  if (prompts.some((prompt) => !prompt.parts)) {
+    throw new Error("This extension needs a newer Cuecard. Update the app or the cuecard command.");
+  }
+  return prompts;
 }
 
-/** Puts `text`, made from the prompt, on the clipboard and counts the copy. */
-export function copy(id: number, text: string): Promise<Prompt> {
-  return run(["copy", String(id), "--stdin"], text);
+/**
+ * Puts the text of the prompt on the clipboard, with the picks or else the defaults in it,
+ * and counts the copy. The text is the one given here, whatever is saved by now.
+ */
+export function copy({ id, body, choices }: Prompt, picks: Picks): Promise<Prompt> {
+  const sets = [...picks].flatMap(([name, words]) => ["--set", `${name}=${words}`]);
+  return run(["copy", String(id), "--stdin", "--choices", JSON.stringify(choices), ...sets], body);
 }
 
 /** The choices that the text names. */
-export function openChoices({ body, choices }: Prompt): Choice[] {
-  const names = new Set([...body.matchAll(PLACE)].map(([, name]) => name.trim()));
-  return choices.filter((choice) => names.has(choice.name));
+export function openChoices({ parts, choices }: Prompt): Choice[] {
+  return choices.filter(({ name }) => parts.some((part) => "choice" in part && part.choice === name));
 }
 
-/** The text with the words in it. Shows the name of a choice where they are empty. */
-export function fill({ body, choices }: Prompt, words: Words = new Map()): string {
-  return body.replace(PLACE, (place, name: string) => {
-    const choice = choices.find((choice) => choice.name === name.trim());
-    return choice ? (words.get(choice.name) ?? choice.default) || choice.name : place;
-  });
+/** What a copy with these picks looks like. Shows the name of a choice without words. */
+export function preview({ parts, choices }: Prompt, picks: Picks): string {
+  const words = new Map(choices.map((choice) => [choice.name, picks.get(choice.name) ?? choice.default]));
+  return parts.map((part) => ("text" in part ? part.text : words.get(part.choice) || part.choice)).join("");
 }
 
 async function run<T>(args: string[], input?: string): Promise<T> {

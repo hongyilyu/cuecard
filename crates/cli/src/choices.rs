@@ -2,6 +2,7 @@
 
 use std::{collections::HashSet, error, str::FromStr};
 
+use cuecard_cli::placeholders;
 use rusqlite::{
     ToSql,
     types::{Assign, FromSql, FromSqlError, FromSqlResult, ValueRef},
@@ -27,6 +28,14 @@ struct Choice {
     default: Option<String>,
 }
 
+/// A piece of a text: words, or the name of the choice whose value goes there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Part {
+    Text(String),
+    Choice(String),
+}
+
 /// A value for one copy, written `name=value`.
 #[derive(Debug, Clone)]
 pub struct Pick {
@@ -39,12 +48,33 @@ impl Choices {
         self.0.iter().find(|choice| choice.name == name)
     }
 
-    /// `text` as a list shows it: with the defaults, or else the bare names.
-    pub fn preview(&self, text: &str) -> String {
-        replace(text, |name| {
-            let choice = self.get(name)?;
-            Some(choice.default.as_ref().unwrap_or(&choice.name))
-        })
+    fn default(&self, name: &str) -> Option<&String> {
+        self.get(name)?.default.as_ref()
+    }
+
+    /// `text` in pieces. Braces around anything else stay in the words as they are, since
+    /// prompts can be about templates.
+    pub fn parts(&self, text: &str) -> Vec<Part> {
+        let words = |words: &str| (!words.is_empty()).then(|| Part::Text(words.to_owned()));
+        let (mut parts, mut start) = (Vec::new(), 0);
+        for (place, name) in placeholders(text) {
+            if self.get(name).is_some() {
+                parts.extend(words(&text[start..place.start]));
+                parts.push(Part::Choice(name.to_owned()));
+                start = place.end;
+            }
+        }
+        parts.extend(words(&text[start..]));
+        parts
+    }
+
+    /// A text as a list shows it: with the defaults, or else the bare names.
+    pub fn preview(&self, parts: &[Part]) -> String {
+        let shown = parts.iter().map(|part| match part {
+            Part::Text(words) => words.as_str(),
+            Part::Choice(name) => self.default(name).unwrap_or(name),
+        });
+        shown.collect()
     }
 
     /// `text` ready to use: with the `picks`, or else the defaults.
@@ -54,40 +84,25 @@ impl Choices {
             return Err(Error::UnknownChoice(pick.name.clone(), names.join(", ")));
         }
         let mut missing = Vec::new();
-        let filled = replace(text, |name| {
-            let choice = self.get(name)?;
-            let pick = picks.iter().rfind(|pick| pick.name == name);
-            let value = pick.map(|pick| &pick.value).or(choice.default.as_ref());
-            if value.is_none() && !missing.contains(&choice.name) {
-                missing.push(choice.name.clone());
+        let parts = self.parts(text).into_iter();
+        let filled = parts.map(|part| match part {
+            Part::Text(words) => words,
+            Part::Choice(name) => {
+                let pick = picks.iter().rfind(|pick| pick.name == name);
+                let value = pick.map(|pick| &pick.value).or(self.default(&name));
+                if value.is_none() && !missing.contains(&name) {
+                    missing.push(name);
+                }
+                value.cloned().unwrap_or_default()
             }
-            value
         });
+        let filled = filled.collect();
         if missing.is_empty() {
             Ok(filled)
         } else {
             Err(Error::MissingValue(missing))
         }
     }
-}
-
-/// Puts values in place of each `{{name}}` that has one. Other braces stay as they are,
-/// since prompts can be about templates.
-fn replace<'a>(text: &str, mut value: impl FnMut(&str) -> Option<&'a String>) -> String {
-    let mut replaced = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(end) = rest.find("}}") {
-        // From the nearest braces, so that a stray pair before them doesn't matter.
-        let filled = rest[..end]
-            .rsplit_once("{{")
-            .and_then(|(before, name)| Some([before, value(name.trim())?]));
-        match filled {
-            Some(filled) => replaced.extend(filled),
-            None => replaced.push_str(&rest[..end + 2]),
-        }
-        rest = &rest[end + 2..];
-    }
-    replaced + rest
 }
 
 impl FromStr for Choices {
@@ -285,10 +300,23 @@ mod tests {
     }
 
     #[test]
-    fn a_preview_shows_the_name_of_what_has_no_default() {
+    fn parts_say_where_each_value_goes() {
+        let parts = where_and_ticket().parts("{{Other}}: {{Where}}{{ Ticket }}.");
         assert_eq!(
-            where_and_ticket().preview("Fix {{Ticket}} in {{Where}}"),
-            "Fix Ticket in this repo"
+            serde_json::to_value(parts).unwrap(),
+            json!([
+                {"text": "{{Other}}: "},
+                {"choice": "Where"},
+                {"choice": "Ticket"},
+                {"text": "."},
+            ])
         );
+    }
+
+    #[test]
+    fn a_preview_shows_the_name_of_what_has_no_default() {
+        let choices = where_and_ticket();
+        let parts = choices.parts("Fix {{Ticket}} in {{Where}}");
+        assert_eq!(choices.preview(&parts), "Fix Ticket in this repo");
     }
 }

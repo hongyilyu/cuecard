@@ -2,11 +2,14 @@ import { Action, ActionPanel, Icon, List, PopToRootType, showHUD, useNavigation 
 import { showFailureToast, usePromise } from "@raycast/utils";
 import { useState } from "react";
 
-import { copy, fill, list, openChoices, type Prompt } from "./cuecard";
+import { copy, list, openChoices, preview, type Picks, type Prompt } from "./cuecard";
 import { PickForm } from "./pick-form";
 
 // The empty list says what went wrong.
 const options = { onError: () => {} };
+
+// Without picks, a prompt has its defaults.
+const DEFAULTS: Picks = new Map();
 
 export default function SearchPrompts() {
   const [query, setQuery] = useState("");
@@ -46,17 +49,16 @@ export default function SearchPrompts() {
 function Item({ prompt }: { prompt: Prompt }) {
   const { push } = useNavigation();
   const choices = openChoices(prompt);
-  const text = fill(prompt);
-  const pick = () => push(<PickForm prompt={prompt} choices={choices} onCopy={(text) => copyAndClose(prompt, text)} />);
+  const pick = () => push(<PickForm prompt={prompt} choices={choices} onCopy={(picks) => copyAndClose(prompt, picks)} />);
   const needsWords = choices.some((choice) => choice.default === null);
-  const copyAsIs = () => (needsWords ? pick() : copyAndClose(prompt, text));
+  const copyAsIs = () => (needsWords ? pick() : copyAndClose(prompt, DEFAULTS));
 
   return (
     <List.Item
       title={prompt.label}
       detail={
         <List.Item.Detail
-          markdown={plain(text)}
+          markdown={plain(preview(prompt, DEFAULTS))}
           metadata={
             <List.Item.Detail.Metadata>
               {prompt.tags.length > 0 && (
@@ -85,9 +87,9 @@ function Item({ prompt }: { prompt: Prompt }) {
   );
 }
 
-async function copyAndClose(prompt: Prompt, text: string) {
+async function copyAndClose(prompt: Prompt, picks: Picks) {
   try {
-    await copy(prompt.id, text);
+    await copy(prompt, picks);
   } catch (error) {
     await showFailureToast(error, { title: "Couldn't copy the prompt" });
     return;

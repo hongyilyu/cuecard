@@ -78,6 +78,7 @@ fn add_prints_the_saved_prompt() {
             "title": "Review",
             "label": "Review",
             "body": "Find bugs.\nBe brief.\n",
+            "parts": [{"text": "Find bugs.\nBe brief.\n"}],
             "tags": ["git", "bugs"],
             "choices": [],
             "copy_count": 0,
@@ -196,7 +197,12 @@ fn failures_are_json_with_a_code() {
         (&["add", "--choices", "Where"], b"text", (2, "usage")),
         (&["copy", "1", "--set", "Where"], b"", (2, "usage")),
         (&["copy", "1", "--set", "Where= "], b"", (2, "usage")),
-        (&["copy", "1", "--stdin", "--set", "a=b"], b"", (2, "usage")),
+        (&["copy", "1", "--choices", "[]"], b"", (2, "usage")),
+        (
+            &["copy", "9", "--set", "--format=json"],
+            b"",
+            (1, "not_found"),
+        ),
         (&["nonsense"], b"", (2, "usage")),
     ] {
         let (status, code) = cuecard.failure(args, stdin);
@@ -343,6 +349,19 @@ mod linux {
         cuecard.json(&["add", "--choices", choices], "Look {{Where}}");
         copy(&["copy", "2"], b"");
         assert_eq!(clipboard.get_text().unwrap(), "Look here");
+        copy(
+            &[
+                "copy",
+                "2",
+                "--stdin",
+                "--choices",
+                choices,
+                "--set",
+                "Where=there",
+            ],
+            b"Go {{Where}}",
+        );
+        assert_eq!(clipboard.get_text().unwrap(), "Go there");
         copy(&["copy", "2", "--set", "Where=over there"], b"");
         assert_eq!(clipboard.get_text().unwrap(), "Look over there");
 

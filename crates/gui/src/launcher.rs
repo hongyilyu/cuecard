@@ -24,12 +24,12 @@ use gpui::{
 use gpui_base::input::{InputAccessibility, InputEvent, InputState, TextareaState};
 
 use self::{
-    choices::{Picks, fill, missing},
+    choices::missing,
     draft::{Content, separates_tags, tag_content, tag_names},
     section::Section,
 };
 use crate::{
-    cli::{Draft, Error, Library, Prompt},
+    cli::{Draft, Error, Library, Picks, Prompt},
     theme,
 };
 
@@ -827,9 +827,8 @@ impl Launcher {
             self.ask_for(&choice.name, window, cx);
             return;
         }
-        let text = fill(&prompt.body, &prompt.choices, &picks);
         self.work(
-            move |library| library.copy(prompt.id, &text),
+            move |library| library.copy(&prompt, &picks),
             |this, copied, window, cx| match copied {
                 Ok(_) => this.dismiss(&Dismiss, window, cx),
                 Err(error) => this.fail("Couldn't copy", &error, cx),

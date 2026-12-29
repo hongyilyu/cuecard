@@ -1,13 +1,11 @@
-//! Filling in the parts that a text leaves open.
+//! Showing the picked words in a text. The `cuecard` command puts them in what you copy.
 
-use std::{collections::HashMap, ops::Range};
+use std::ops::Range;
 
+use cuecard_cli::placeholders;
 use gpui_base::input::{InlineToken, InputContent};
 
-use crate::cli::Choice;
-
-/// The words you picked for this copy, by the name of the choice.
-pub type Picks = HashMap<String, String>;
+use crate::cli::{Choice, Picks};
 
 impl Choice {
     pub fn picked<'a>(&'a self, picks: &'a Picks) -> Option<&'a str> {
@@ -31,22 +29,13 @@ impl Choice {
     }
 }
 
-/// Where the text names a choice, first to last. Reads the braces the way the `cuecard`
-/// command does.
+/// Where the text names a choice, first to last.
 pub fn places<'a>(text: &str, choices: &'a [Choice]) -> Vec<(Range<usize>, &'a Choice)> {
-    let mut places = Vec::new();
-    let mut start = 0;
-    while let Some(length) = text[start..].find("}}") {
-        let end = start + length;
-        if let Some(open) = text[start..end].rfind("{{") {
-            let open = start + open;
-            let name = text[open + 2..end].trim();
-            let choice = choices.iter().find(|choice| choice.name == name);
-            places.extend(choice.map(|choice| (open..end + 2, choice)));
-        }
-        start = end + 2;
-    }
-    places
+    let named = |(place, name)| {
+        let choice = choices.iter().find(|choice| choice.name == name)?;
+        Some((place, choice))
+    };
+    placeholders(text).filter_map(named).collect()
 }
 
 /// The first choice that the text names and that has no words yet.
@@ -56,7 +45,7 @@ pub fn missing<'a>(text: &str, choices: &'a [Choice], picks: &Picks) -> Option<&
     Some(choice)
 }
 
-/// Puts the picked words into the text.
+/// The text with the picked words in it, or else the names.
 pub fn fill(text: &str, choices: &[Choice], picks: &Picks) -> String {
     let places = places(text, choices).into_iter();
     put(
