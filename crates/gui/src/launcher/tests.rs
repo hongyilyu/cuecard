@@ -12,12 +12,13 @@ use gpui::{
 
 use super::*;
 
-/// Keeps prompts in memory, in the order they were given. Search is a plain "contains"
-/// and a copy a plain "replace", since the real ones belong to the `cuecard` command.
+/// Keeps prompts in memory, in the order they were given. Search is a plain "contains",
+/// and a copy only keeps what it was given, since the ranking and putting the picks in
+/// the text belong to the `cuecard` command.
 #[derive(Default)]
 struct FakeLibrary {
     prompts: Mutex<Vec<Prompt>>,
-    copied: Mutex<Vec<(i64, String)>>,
+    copied: Mutex<Vec<(i64, String, Picks)>>,
     broken: Mutex<bool>,
 }
 
@@ -77,8 +78,10 @@ impl FakeLibrary {
         prompts.iter().map(|prompt| prompt.body.clone()).collect()
     }
 
+    /// The prompts and their texts, without the picks.
     fn copied(&self) -> Vec<(i64, String)> {
-        self.copied.lock().unwrap().clone()
+        let copied = self.copied.lock().unwrap();
+        copied.iter().map(|it| (it.0, it.1.clone())).collect()
     }
 }
 
@@ -141,11 +144,8 @@ impl Library for FakeLibrary {
 
     fn copy(&self, prompt: &Prompt, picks: &Picks) -> Result<Prompt, Error> {
         let copied = self.change(prompt.id, |prompt| prompt.copy_count += 1)?;
-        let mut text = prompt.body.clone();
-        for choice in &prompt.choices {
-            text = text.replace(&choice.placeholder(), choice.shown(picks));
-        }
-        self.copied.lock().unwrap().push((prompt.id, text));
+        let given = (prompt.id, prompt.body.clone(), picks.clone());
+        self.copied.lock().unwrap().push(given);
         Ok(copied)
     }
 }

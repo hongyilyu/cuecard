@@ -157,12 +157,11 @@ impl Library for Cli {
         let id = prompt.id.to_string();
         let choices = json!(prompt.choices).to_string();
         let mut args = vec!["copy", &id, "--stdin", "--choices", &choices];
-        // A pick can be left from a choice that is gone.
-        let picks = prompt.choices.iter().filter_map(|choice| {
-            let words = picks.get(&choice.name)?;
-            Some(format!("{}={words}", choice.name))
-        });
-        let picks: Vec<_> = picks.collect();
+        // The command rejects a pick for a choice that is gone, and one can be left over.
+        let known = prompt.choices.iter();
+        let picks: Vec<_> = known
+            .filter_map(|it| Some(format!("{}={}", it.name, picks.get(&it.name)?)))
+            .collect();
         for pick in &picks {
             args.extend(["--set", pick]);
         }

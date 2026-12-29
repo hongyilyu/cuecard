@@ -92,7 +92,7 @@ enum Command {
         /// Copy the text on standard input instead, without saving it
         #[arg(long)]
         stdin: bool,
-        /// What to pick for each {{name}} in that text, written as for `add`
+        /// The choices for each {{name}} in that text, written as for `add`
         ///
         /// Without it, that text is copied as it is.
         #[arg(long, value_name = "JSON", requires = "stdin")]
@@ -175,9 +175,8 @@ fn run(command: Command) -> Result<(), Error> {
             choices,
         } => {
             let draft = stdin.then(read_stdin).transpose()?;
-            let choices = choices.unwrap_or_default();
             let text = match &draft {
-                Some(draft) => Text::Draft(draft, &choices, &set),
+                Some(draft) => Text::Draft(draft, choices.unwrap_or_default(), &set),
                 None => Text::Saved(&set),
             };
             print(&open_library()?.copy(id, text, clipboard::set_text)?)

@@ -113,7 +113,8 @@ npm run dev
 ```
 
 Press Ctrl+C once **Search Prompts** shows up in Raycast. The extension stays.
-Run these again when the `raycast` folder has changed.
+Run these again when the `raycast` folder has changed, after updating the app or the
+command.
 
 Type to search, press ⌘P to list only the prompts with one tag, and press ↵ to
 copy. Search, order and copy counts are the same as in the desktop app. To write
@@ -241,8 +242,8 @@ something else or log out.
 | `cuecard-gui` | [cuecard-gui](crates/gui) | GPUI window, keyboard navigation, selection, and in-memory drafts |
 
 The desktop app and the [Raycast extension](raycast) invoke the CLI as a
-subprocess. Only the CLI accesses the database, and only the CLI puts the values you
-pick into the text it copies. The desktop app takes the function that finds each
+subprocess. Only the CLI accesses the database. They tell it what you picked, and it
+puts that into the prompt it copies. The desktop app takes the function that finds each
 `{{name}}` from the CLI's crate, to show your picks while you type.
 
 ## Development checks

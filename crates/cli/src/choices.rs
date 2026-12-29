@@ -68,11 +68,11 @@ impl Choices {
         parts
     }
 
-    /// `text` as a list shows it: with the defaults, or else the bare names.
-    pub fn preview(&self, text: &str) -> String {
-        let shown = self.parts(text).into_iter().map(|part| match part {
-            Part::Text(words) => words,
-            Part::Choice(name) => self.default(&name).cloned().unwrap_or(name),
+    /// A text as a list shows it: with the defaults, or else the bare names.
+    pub fn preview(&self, parts: &[Part]) -> String {
+        let shown = parts.iter().map(|part| match part {
+            Part::Text(words) => words.as_str(),
+            Part::Choice(name) => self.default(name).unwrap_or(name),
         });
         shown.collect()
     }
@@ -84,7 +84,8 @@ impl Choices {
             return Err(Error::UnknownChoice(pick.name.clone(), names.join(", ")));
         }
         let mut missing = Vec::new();
-        let filled = self.parts(text).into_iter().map(|part| match part {
+        let parts = self.parts(text).into_iter();
+        let filled = parts.map(|part| match part {
             Part::Text(words) => words,
             Part::Choice(name) => {
                 let pick = picks.iter().rfind(|pick| pick.name == name);
@@ -314,9 +315,8 @@ mod tests {
 
     #[test]
     fn a_preview_shows_the_name_of_what_has_no_default() {
-        assert_eq!(
-            where_and_ticket().preview("Fix {{Ticket}} in {{Where}}"),
-            "Fix Ticket in this repo"
-        );
+        let choices = where_and_ticket();
+        let parts = choices.parts("Fix {{Ticket}} in {{Where}}");
+        assert_eq!(choices.preview(&parts), "Fix Ticket in this repo");
     }
 }

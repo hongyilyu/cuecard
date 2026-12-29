@@ -42,6 +42,16 @@ fn saved(library: &FakeLibrary) -> Prompt {
     library.prompts.lock().unwrap()[0].clone()
 }
 
+/// Fails unless only this prompt was copied, once and with these picks.
+#[track_caller]
+fn assert_copied(library: &FakeLibrary, id: i64, picks: &[(&str, &str)]) {
+    let picks = picks
+        .iter()
+        .map(|&(name, words)| (name.into(), words.into()));
+    let copied = library.copied.lock().unwrap();
+    assert_eq!(*copied, [(id, TEXT.into(), picks.collect())]);
+}
+
 /// The text as you see it.
 fn shown(launcher: &Entity<Launcher>, cx: &mut VisualTestContext) -> String {
     launcher.read_with(cx, |launcher, cx| {
@@ -91,8 +101,7 @@ fn show_and_copy_what_you_picked(cx: &mut TestAppContext) {
     assert!(!has_drafts(&launcher, cx));
     press("enter", cx);
 
-    let text = "Find bugs in the open PR for {{Ticket}}.";
-    assert_eq!(library.copied(), [(1, text.into())]);
+    assert_copied(&library, 1, &[("Where", "the open PR")]);
     assert_eq!(saved(&library).body, TEXT);
 }
 
@@ -112,8 +121,7 @@ fn are_asked_for_before_copying_when_nothing_is_picked(cx: &mut TestAppContext) 
         assert_eq!(failure(&launcher, cx), None);
         press("enter", cx);
 
-        let text = "Find bugs in this repo for AB-12.";
-        assert_eq!(library.copied(), [(1, text.into())]);
+        assert_copied(&library, 1, &[("Ticket", "AB-12")]);
         assert!(!is_open(cx));
     }
 }
@@ -125,7 +133,7 @@ fn that_the_text_does_not_name_need_no_words(cx: &mut TestAppContext) {
 
     press("enter", cx);
 
-    assert_eq!(library.copied(), [(1, TEXT.into())]);
+    assert_copied(&library, 1, &[]);
 }
 
 #[gpui::test]
@@ -396,8 +404,7 @@ fn survive_the_prompt_being_deleted_elsewhere(cx: &mut TestAppContext) {
     cx.run_until_parked();
     press("primary-enter", cx);
 
-    let text = "Find bugs in the open PR for {{Ticket}}.";
-    assert_eq!(library.copied().last().unwrap().1, text);
+    assert_copied(&library, 3, &[("Where", "the open PR")]);
 }
 
 #[gpui::test]
@@ -413,8 +420,7 @@ fn move_the_keyboard_from_one_field_to_the_next(cx: &mut TestAppContext) {
     cx.simulate_input("there");
     press("enter", cx);
 
-    let text = "Find bugs in there for AB-12.";
-    assert_eq!(library.copied(), [(1, text.into())]);
+    assert_copied(&library, 1, &[("Where", "there"), ("Ticket", "AB-12")]);
 }
 
 #[gpui::test]
@@ -451,8 +457,7 @@ fn forget_a_pick_that_came_with_dropped_changes(cx: &mut TestAppContext) {
     );
     press("escape enter", cx);
 
-    let text = "Find bugs in this repo for {{Ticket}}.";
-    assert_eq!(library.copied(), [(1, text.into())]);
+    assert_copied(&library, 1, &[]);
 }
 
 #[gpui::test]
@@ -494,8 +499,7 @@ fn added_elsewhere_are_asked_for_too(cx: &mut TestAppContext) {
     );
     cx.simulate_input("AB-12");
     press("enter", cx);
-    let text = "Find bugs in this repo for AB-12.";
-    assert_eq!(library.copied(), [(1, text.into())]);
+    assert_copied(&library, 1, &[("Ticket", "AB-12")]);
 }
 
 #[gpui::test]

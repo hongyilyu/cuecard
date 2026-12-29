@@ -10,7 +10,6 @@ export interface Prompt {
   /** What to call the prompt in the list: its title, or else its first non-blank line. */
   label: string;
   body: string;
-  /** The body in pieces. */
   parts: Part[];
   tags: string[];
   choices: Choice[];
@@ -20,7 +19,7 @@ export interface Prompt {
 /** Words of a prompt, or the name of the choice whose value goes there. */
 export type Part = { text: string } | { choice: string };
 
-/** A part that a prompt leaves open. */
+/** What can go into a `{{name}}` that a prompt leaves open. */
 export interface Choice {
   name: string;
   options: string[];
@@ -44,10 +43,10 @@ const exec = promisify(execFile);
 /** Prompts matching `query` that have `tag`, best first. Blank ones match everything. */
 export async function list(query: string, tag: string): Promise<Prompt[]> {
   const prompts = await run<Prompt[]>(["list", "--query", query, "--tags", tag]);
-  // An older Cuecard doesn't say where values go, so nothing can be picked.
-  return prompts.map((prompt) =>
-    prompt.parts ? prompt : { ...prompt, parts: [{ text: prompt.body }], choices: [] },
-  );
+  if (prompts.some((prompt) => !prompt.parts)) {
+    throw new Error("This extension needs a newer Cuecard. Update the app or the cuecard command.");
+  }
+  return prompts;
 }
 
 /**
@@ -55,10 +54,8 @@ export async function list(query: string, tag: string): Promise<Prompt[]> {
  * and counts the copy. The text is the one given here, whatever is saved by now.
  */
 export function copy({ id, body, choices }: Prompt, picks: Picks): Promise<Prompt> {
-  const args = ["copy", String(id), "--stdin"];
-  if (choices.length > 0) args.push("--choices", JSON.stringify(choices));
-  for (const [name, words] of picks) args.push("--set", `${name}=${words}`);
-  return run(args, body);
+  const sets = [...picks].flatMap(([name, words]) => ["--set", `${name}=${words}`]);
+  return run(["copy", String(id), "--stdin", "--choices", JSON.stringify(choices), ...sets], body);
 }
 
 /** The choices that the text names. */

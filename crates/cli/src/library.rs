@@ -50,12 +50,12 @@ pub struct Prompt {
 }
 
 /// What a copy puts on the clipboard.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub enum Text<'a> {
     /// The saved text, with these values in place of the defaults.
     Saved(&'a [Pick]),
     /// This text, with values for these choices in it.
-    Draft(&'a str, &'a Choices, &'a [Pick]),
+    Draft(&'a str, Choices, &'a [Pick]),
 }
 
 impl Prompt {
@@ -63,7 +63,8 @@ impl Prompt {
         let title: Option<String> = row.get("title")?;
         let body: String = row.get("body")?;
         let choices: Choices = newer_column(row, "choices")?;
-        let text = choices.preview(&body);
+        let parts = choices.parts(&body);
+        let text = choices.preview(&parts);
         let label = title
             .as_deref()
             .or_else(|| text.lines().map(str::trim).find(|line| !line.is_empty()))
@@ -73,8 +74,8 @@ impl Prompt {
             id: row.get("id")?,
             title,
             label,
-            parts: choices.parts(&body),
             body,
+            parts,
             tags: newer_column::<String>(row, "tags")?
                 .split_whitespace()
                 .map(str::to_owned)
@@ -188,7 +189,7 @@ impl Library {
                 &mut matcher,
                 prompt.title.as_deref(),
                 &prompt.tags,
-                &prompt.choices.preview(&prompt.body),
+                &prompt.choices.preview(&prompt.parts),
             ) {
                 matches.push((relevance, prompt));
             }
@@ -287,7 +288,7 @@ impl Library {
         text: Text,
         set_clipboard: impl FnOnce(&str) -> Result<(), ClipboardError>,
     ) -> Result<Prompt, Error> {
-        if let Text::Draft(draft, ..) = text {
+        if let Text::Draft(draft, ..) = &text {
             reject_blank(draft)?;
         }
         // Count first, commit last: a library that can't be written leaves the
@@ -370,16 +371,14 @@ fn tag_names(tags: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::{os::unix::fs::PermissionsExt, sync::LazyLock};
+    use std::os::unix::fs::PermissionsExt;
 
     use super::*;
 
     const SAVED: Text = Text::Saved(&[]);
 
-    /// Without choices, so nothing is open in it.
     fn draft(text: &str) -> Text<'_> {
-        static NONE: LazyLock<Choices> = LazyLock::new(Choices::default);
-        Text::Draft(text, &NONE, &[])
+        Text::Draft(text, Choices::default(), &[])
     }
 
     fn library() -> Library {
@@ -672,7 +671,7 @@ mod tests {
             let docs = ["Where=the docs".parse().unwrap()];
             assert_eq!(copied(&library, id, SAVED), "Fix this repo");
             assert_eq!(copied(&library, id, Text::Saved(&docs)), "Fix the docs");
-            let filled = Text::Draft("Read {{Where}}", &where_choice(), &docs);
+            let filled = Text::Draft("Read {{Where}}", where_choice(), &docs);
             assert_eq!(copied(&library, id, filled), "Read the docs");
             assert_eq!(copied(&library, id, draft("{{Where}}")), "{{Where}}");
             assert_eq!(library.show(id).unwrap().body, "Fix {{Where}}");
