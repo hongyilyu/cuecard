@@ -13,9 +13,6 @@ fn choice(name: &str, options: &[&str]) -> Choice {
     }
 }
 
-/// Makes a choice in a prompt that has none.
-const NEW: &str = "Turn the selected words into a choice";
-
 /// `PROMPTS`, with a first one that leaves the parts in `TEXT` open.
 fn library(choices: &[Choice]) -> Arc<FakeLibrary> {
     let library = FakeLibrary::with(PROMPTS);
@@ -161,6 +158,8 @@ fn save_the_one_you_pin(cx: &mut TestAppContext) {
     let library = only_where();
     let (launcher, cx) = open(library.clone(), cx);
 
+    assert!(cx.debug_bounds("Start with the open PR").is_none());
+    press("primary-e", cx);
     click_on("Start with the open PR", cx);
     assert!(has_drafts(&launcher, cx));
     click_on("Start with this repo", cx);
@@ -183,7 +182,8 @@ fn come_from_the_words_selected_in_the_text(cx: &mut TestAppContext) {
 
     // With the space before the words.
     select(&launcher, 12..22, cx);
-    click_on(NEW, cx);
+    click_on("Edit", cx);
+    click_on("New value", cx);
     assert_eq!(shown(&launcher, cx), "Find bugs in [this repo].");
     cx.simulate_input("Where");
     press("enter", cx);
@@ -205,7 +205,7 @@ fn can_not_come_from_several_lines_or_another_choice(cx: &mut TestAppContext) {
     library.edit_elsewhere(1, None, None, Some(&text)).unwrap();
     let (launcher, cx) = open(library, cx);
 
-    click_on("Edit choices", cx);
+    press("primary-e", cx);
     for place in [5..15, 30..42, 39..46] {
         select(&launcher, place, cx);
         click_on("New value", cx);
@@ -220,7 +220,8 @@ fn take_their_place_in_the_text_when_you_ask(cx: &mut TestAppContext) {
     let (launcher, cx) = open(library.clone(), cx);
     cx.update(|window, _| window.activate_window());
 
-    click_on(NEW, cx);
+    press("primary-t", cx);
+    click_on("New value", cx);
     assert_eq!(shown(&launcher, cx), "Find bugs in .");
     click_on("Insert at end", cx);
     assert_eq!(shown(&launcher, cx), "Find bugs in .[Value 1]");
@@ -240,8 +241,7 @@ fn follow_a_new_name_in_the_text(cx: &mut TestAppContext) {
     click_on("the open PR", cx);
 
     select(&launcher, 3..3, cx);
-    click_on("Edit choices", cx);
-    press("primary-f tab tab", cx);
+    press("primary-e primary-f tab tab", cx);
     for unusable in ["Ticket", "Where="] {
         press("primary-a", cx);
         cx.simulate_input(unusable);
@@ -270,7 +270,7 @@ fn leave_blank_and_repeated_options_out(cx: &mut TestAppContext) {
     let (launcher, cx) = open(library.clone(), cx);
     click_on("the open PR", cx);
 
-    click_on("Edit choices", cx);
+    press("primary-e", cx);
     click_on("+ Add", cx);
     cx.simulate_input("this repo");
     assert!(!has_drafts(&launcher, cx));
@@ -294,8 +294,7 @@ fn leave_the_words_you_see_when_removed(cx: &mut TestAppContext) {
     let (launcher, cx) = open(library.clone(), cx);
     click_on("the open PR", cx);
 
-    click_on("Edit choices", cx);
-    press("tab tab", cx);
+    press("primary-e primary-f tab tab", cx);
     click_on("Remove Where, but leave its words in the text", cx);
     assert_eq!(
         shown(&launcher, cx),
@@ -345,7 +344,7 @@ fn are_dropped_with_your_other_changes(cx: &mut TestAppContext) {
     let library = where_and_ticket();
     let (launcher, cx) = open(library.clone(), cx);
 
-    click_on("Edit choices", cx);
+    press("primary-e", cx);
     click_on("Remove Where, but leave its words in the text", cx);
     press("escape", cx);
 
@@ -432,8 +431,7 @@ fn leave_other_braces_alone_when_a_new_name_passes_theirs(cx: &mut TestAppContex
     let (launcher, cx) = open(library.clone(), cx);
     select(&launcher, 14..14, cx);
 
-    click_on("Edit choices", cx);
-    press("primary-f tab tab primary-a", cx);
+    press("primary-e primary-f tab tab primary-a", cx);
     cx.simulate_input("Place");
     let caret = launcher.read_with(cx, |it, cx| it.text.read(cx).selected_range());
     assert_eq!(caret, 14..14, "after the first one, which is as long");
@@ -449,8 +447,7 @@ fn forget_a_pick_that_came_with_dropped_changes(cx: &mut TestAppContext) {
     let (launcher, cx) = open(library.clone(), cx);
     click_on("the open PR", cx);
 
-    click_on("Edit choices", cx);
-    press("tab tab tab tab primary-a", cx);
+    press("primary-e primary-f tab tab tab tab primary-a", cx);
     cx.simulate_input("an old project");
     assert_eq!(
         shown(&launcher, cx),
@@ -466,7 +463,7 @@ fn keep_your_pick_when_another_starts_with_its_words(cx: &mut TestAppContext) {
     let (launcher, cx) = open(only_where(), cx);
     click_on("the open PR", cx);
 
-    click_on("Edit choices", cx);
+    press("primary-e", cx);
     click_on("+ Add", cx);
     cx.simulate_input("the open PR and its tests");
 
@@ -505,7 +502,7 @@ fn added_elsewhere_are_asked_for_too(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn leave_the_keyboard_working_when_their_field_goes(cx: &mut TestAppContext) {
-    for button in ["Choices", "Edit choices"] {
+    for button in ["Choices", "Edit"] {
         let library = where_and_ticket();
         let (_, cx) = open(library.clone(), cx);
         press("enter", cx);
@@ -523,7 +520,7 @@ fn that_the_text_does_not_name_are_skipped_by_tab(cx: &mut TestAppContext) {
     let library = library(&[choice("Branch", &[])]);
     let (launcher, cx) = open(library, cx);
 
-    press("primary-e primary-f tab tab", cx);
+    press("tab tab primary-e", cx);
     cx.simulate_input("Quickly: ");
 
     assert_eq!(page(&launcher, cx).1, format!("Quickly: {TEXT}"));
@@ -541,7 +538,7 @@ fn come_into_view_when_asked_for(cx: &mut TestAppContext) {
 
     press("enter", cx);
 
-    let head = cx.debug_bounds("Edit choices").unwrap();
+    let head = cx.debug_bounds("Choices").unwrap();
     let field = cx.debug_bounds("Ticket").unwrap();
     assert!(
         field.bottom() < head.bottom() + px(210.),
@@ -555,7 +552,6 @@ fn that_are_gone_do_not_come_back_with_undo(cx: &mut TestAppContext) {
     select(&launcher, 13..22, cx);
     press("primary-e backspace", cx);
 
-    click_on("Edit choices", cx);
     click_on("Remove Where, but leave its words in the text", cx);
     select(&launcher, 0..0, cx);
     press("primary-z", cx);
@@ -605,7 +601,7 @@ fn come_into_view_with_the_keyboard(cx: &mut TestAppContext) {
     library.edit_elsewhere(1, None, None, Some(&text)).unwrap();
     let (_, cx) = open(library, cx);
     let place = |name: &'static str, cx: &mut VisualTestContext| {
-        let head = cx.debug_bounds("Edit choices").unwrap();
+        let head = cx.debug_bounds("Choices").unwrap();
         cx.debug_bounds(name).unwrap().center().y - head.bottom()
     };
 
@@ -624,7 +620,8 @@ fn never_take_a_name_that_is_in_the_text(cx: &mut TestAppContext) {
     let (launcher, cx) = open(library.clone(), cx);
 
     select(&launcher, 4..8, cx);
-    click_on(NEW, cx);
+    press("primary-e", cx);
+    click_on("New value", cx);
     cx.simulate_input("Format");
     press("primary-s", cx);
 
@@ -637,13 +634,12 @@ fn come_into_view_as_you_add_them(cx: &mut TestAppContext) {
     let (_, cx) = open(library(&places), cx);
     cx.simulate_resize(gpui::size(px(640.), px(320.)));
 
-    click_on("Edit choices", cx);
-    press("tab tab tab tab", cx);
+    press("primary-e primary-f tab tab tab tab", cx);
     for number in 3..9 {
         press("enter", cx);
         cx.simulate_input("another place");
         cx.run_until_parked();
-        let head = cx.debug_bounds("Done").unwrap();
+        let head = cx.debug_bounds("New value").unwrap();
         let field = format!("Choice {number} of Where");
         let field = cx.debug_bounds(field.leak()).unwrap();
         let below = field.bottom() - head.bottom();
@@ -663,7 +659,7 @@ fn come_into_view_each_time_they_are_asked_for(cx: &mut TestAppContext) {
         .unwrap();
     let (_, cx) = open(library, cx);
     let is_in_view = |cx: &mut VisualTestContext| {
-        let head = cx.debug_bounds("Edit choices").unwrap();
+        let head = cx.debug_bounds("Choices").unwrap();
         cx.debug_bounds("Ticket").unwrap().top() > head.top()
     };
 
@@ -680,4 +676,42 @@ fn come_into_view_each_time_they_are_asked_for(cx: &mut TestAppContext) {
     click_on("Copy", cx);
 
     assert!(is_in_view(cx));
+}
+
+#[gpui::test]
+fn can_be_changed_only_while_you_edit(cx: &mut TestAppContext) {
+    let plain = FakeLibrary::with(PROMPTS);
+    for (library, change, pick) in [
+        (only_where(), "+ Add", Some("the open PR")),
+        (plain, "New value", None),
+    ] {
+        let (launcher, cx) = open(library, cx);
+        for _ in 0..2 {
+            assert!(cx.debug_bounds(change).is_none());
+            assert!(pick.is_none_or(|it| cx.debug_bounds(it).is_some()));
+
+            click_on("Edit", cx);
+            assert!(cx.debug_bounds(change).is_some());
+            assert!(pick.is_none_or(|it| cx.debug_bounds(it).is_none()));
+
+            click_on("Done", cx);
+        }
+        assert!(!has_drafts(&launcher, cx));
+    }
+}
+
+#[gpui::test]
+fn that_are_new_go_when_you_cancel(cx: &mut TestAppContext) {
+    let library = FakeLibrary::with(&[(None, "Find bugs in this repo.")]);
+    let (launcher, cx) = open(library, cx);
+
+    select(&launcher, 13..22, cx);
+    press("primary-e", cx);
+    click_on("New value", cx);
+    assert_eq!(shown(&launcher, cx), "Find bugs in [this repo].");
+    click_on("Cancel", cx);
+
+    assert_eq!(shown(&launcher, cx), "Find bugs in this repo.");
+    assert!(!has_drafts(&launcher, cx));
+    assert!(cx.debug_bounds("Choices").is_none());
 }

@@ -90,7 +90,6 @@ pub const PLUS: &str = "plus.svg";
 pub const TRASH: &str = "trash.svg";
 pub const PENCIL: &str = "pencil.svg";
 pub const TAG: &str = "tag.svg";
-pub const CHOICES: &str = "choices.svg";
 pub const CHEVRON: &str = "chevron.svg";
 pub const PIN: &str = "pin.svg";
 pub const INSERT: &str = "insert.svg";
@@ -104,7 +103,6 @@ impl AssetSource for Icons {
             TRASH => Some(include_bytes!("../icons/trash.svg")),
             PENCIL => Some(include_bytes!("../icons/pencil.svg")),
             TAG => Some(include_bytes!("../icons/tag.svg")),
-            CHOICES => Some(include_bytes!("../icons/choices.svg")),
             CHEVRON => Some(include_bytes!("../icons/chevron.svg")),
             PIN => Some(include_bytes!("../icons/pin.svg")),
             INSERT => Some(include_bytes!("../icons/insert.svg")),
@@ -121,7 +119,6 @@ impl AssetSource for Icons {
             TRASH.into(),
             PENCIL.into(),
             TAG.into(),
-            CHOICES.into(),
             CHEVRON.into(),
             PIN.into(),
             INSERT.into(),

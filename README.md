@@ -88,13 +88,13 @@ defaults again.
 
 - **Pick** — Click a choice, or **Other…** to type something for this copy only. If a
   value has no choices and is still empty, **Copy** takes you to its field first.
-- **Change what you start with** — Point at a choice and click the pin at its top left.
-- **Make one** — Select words in the text and click the sliders at the top right. The
-  words become the first choice of a new value. Give it a name and add more choices.
-  For another value, click **Edit choices**, then **New value**.
-- **Change them** — Click **Edit choices**. A new name changes in the text too. Removing
+- **Make one** — Click **Edit**, select words in the text and click **New value**. The
+  words become its first choice. Give it a name and add more choices.
+- **Change them** — Click **Edit**. A new name changes in the text too. Removing
   a value leaves the words you see. **Insert at cursor** puts a value in the text,
   also a second time. You can also type its name in the text, as `{{name}}`.
+- **Change what you start with** — Click **Edit**, point at a choice and click the pin at
+  its top left.
 - **Fold the section away** — Click **Choices**. The line then lists what is picked.
 
 In the text, a value is one piece. Click it to see where to change it, or click
@@ -229,8 +229,8 @@ something else or log out.
   looks only at those.
 - The tags of a prompt are below its text.
 - Select a prompt to see its full plain text in the right pane. Click **Edit** to
-  change it. Before that, a click in the text and a stray key change nothing. The
-  buttons that change its choices start editing too.
+  change it and its choices. Before that, a click in the text and a stray key change
+  nothing.
 - A pencil in the list marks what isn't saved. **Cancel** drops those changes, and so
   does closing the window. Editing ends with that, with **Done**, or when you go to
   another prompt.

@@ -528,7 +528,7 @@ impl Launcher {
     fn select(&mut self, card: Option<Card>, window: &mut Window, cx: &mut Context<Self>) {
         self.confirming_delete = false;
         self.selected = card;
-        self.set_editing(self.unsaved().is_some(), cx);
+        self.allow_typing(self.unsaved().is_some(), cx);
         // Setting a field's value this way isn't an edit: it sends no change and
         // starts a new undo history.
         let content = card.map(|card| self.content(card)).unwrap_or_default();
@@ -583,7 +583,7 @@ impl Launcher {
 
     fn go_to(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
         self.select(Some(place.card), window, cx);
-        self.set_editing(self.editing || place.editing, cx);
+        self.set_editing(self.editing || place.editing, window, cx);
         match place.caret {
             Some((Field::Title, range)) => self.title.update(cx, |title, cx| {
                 title.focus(window, cx);
@@ -678,13 +678,21 @@ impl Launcher {
         if let Some(draft) = draft.unsaved(self.prompt(card), &saving) {
             self.drafts.insert(card, draft);
         }
-        self.set_editing(true, cx);
         self.failure = None;
         self.confirming_delete = false;
         cx.notify();
     }
 
-    fn set_editing(&mut self, editing: bool, cx: &mut Context<Self>) {
+    /// Starts or ends changing the prompt, in the fields and in the section with its choices.
+    fn set_editing(&mut self, editing: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing != editing {
+            self.allow_typing(editing, cx);
+            self.show_choices_again(window, cx);
+        }
+    }
+
+    /// Call `show_choices` after this.
+    fn allow_typing(&mut self, editing: bool, cx: &mut Context<Self>) {
         self.editing = editing;
         for field in [&self.title, &self.tags] {
             field.update(cx, |field, cx| field.set_readonly(!editing, cx));
@@ -700,7 +708,7 @@ impl Launcher {
             return;
         }
         self.confirming_delete = false;
-        self.set_editing(true, cx);
+        self.set_editing(true, window, cx);
         if !self.in_page(window, cx) {
             self.edit_text(&EditText, window, cx);
         }
@@ -740,7 +748,7 @@ impl Launcher {
 
     fn edit_tags(&mut self, _: &EditTags, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected.is_some() {
-            self.set_editing(true, cx);
+            self.set_editing(true, window, cx);
             self.tags.update(cx, |tags, cx| tags.focus(window, cx));
         }
     }

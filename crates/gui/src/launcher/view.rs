@@ -301,9 +301,6 @@ impl Launcher {
                     .justify_end()
                     .gap(px(2.))
                     .px(px(10.))
-                    .when(self.can_start_choices(), |bar| {
-                        bar.child(self.render_start_choices(palette, cx))
-                    })
                     .when(self.selected.is_some(), |bar| {
                         bar.child(icon_button("delete", "Delete", TRASH, palette).on_click(
                             cx.listener(|this, _, window, cx| this.delete(&Delete, window, cx)),

@@ -33,8 +33,8 @@ prompt in a few keystrokes, adapt it for the task at hand, and copy it.
 - The left pane contains the search field, the tags to filter by and the prompt
   list. The right pane shows the selected prompt in a plain-text editor without
   Markdown rendering, with its tags below.
-- The right pane takes changes only after you choose **Edit**, so that a stray key
-  does nothing.
+- The right pane takes changes only after you choose **Edit**, also to the choices, so
+  that a stray key does nothing.
 - Use the keyboard to search, move through results, edit the selection,
   copy a prompt, or dismiss the window. The first nine prompts each show a
   number key that copies them.

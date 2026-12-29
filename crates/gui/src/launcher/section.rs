@@ -28,7 +28,7 @@ pub struct Section {
     pub choices: Vec<Choice>,
     /// Fields for words that aren't among the options, by the name of the choice.
     others: HashMap<String, Entry>,
-    /// The fields for changing the choices, one row each, while you do that.
+    /// The fields for changing the choices, one row each, while you edit the prompt.
     rows: Option<Vec<Row>>,
     /// The caret has been in the text, so that is where a value goes.
     pub caret_placed: bool,
@@ -125,21 +125,53 @@ impl Launcher {
         }
     }
 
-    /// Shows the choices of the selected prompt, ready to pick from.
+    /// Shows the choices of the selected prompt, ready to change while you edit it and
+    /// otherwise to pick from.
     pub(super) fn show_choices(
         &mut self,
         choices: Vec<Choice>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let rows = self.editing.then(|| {
+            let rows = choices.iter().map(|choice| Self::row(choice, window, cx));
+            rows.collect()
+        });
         self.section = Section {
             choices,
+            rows,
             caret_placed: self.text.focus_handle(cx).is_focused(window),
             ..Default::default()
         };
-        self.add_others(window, cx);
+        if !self.editing {
+            self.add_others(window, cx);
+        }
         self.show_picks(cx);
         self.keep_keyboard(window, cx);
+    }
+
+    /// Call when you start or stop editing.
+    pub(super) fn show_choices_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let caret_placed = self.section.caret_placed;
+        self.show_choices(self.section.choices.clone(), window, cx);
+        self.section.caret_placed = caret_placed;
+    }
+
+    fn row(choice: &Choice, window: &mut Window, cx: &mut Context<Self>) -> Row {
+        let options = choice.options.iter();
+        let options: Vec<_> = options
+            .map(|option| Self::entry(option, "Choice", window, cx))
+            .collect();
+        let default = options
+            .iter()
+            .find(|entry| Some(&entry.words) == choice.default.as_ref())
+            .map(|entry| entry.input.entity_id());
+        Row {
+            name: Self::entry(&choice.name, "Name", window, cx),
+            options,
+            default,
+            renaming: None,
+        }
     }
 
     /// Call when fields went away. Keys go nowhere when the one that had the keyboard did.
@@ -246,14 +278,17 @@ impl Launcher {
         cx.notify();
     }
 
-    /// Makes `option` the one a prompt starts with.
-    fn pin(&mut self, name: &str, option: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let mut choices = self.section.choices.iter_mut();
-        if let Some(choice) = choices.find(|choice| choice.name == name) {
-            choice.default = Some(option.to_owned());
-        }
-        self.fill_in(name, None, cx);
-        self.close_other(name, window, cx);
+    /// Makes this option the one a prompt starts with.
+    fn pin(&mut self, at: usize, option: usize, cx: &mut Context<Self>) {
+        let Some(rows) = &mut self.section.rows else {
+            return;
+        };
+        let row = &mut rows[at];
+        row.default = Some(row.options[option].input.entity_id());
+        let choice = &mut self.section.choices[at];
+        (choice.options, choice.default) = row.options();
+        let name = choice.name.clone();
+        self.fill_in(&name, None, cx);
         self.choices_changed(cx);
     }
 
@@ -265,7 +300,8 @@ impl Launcher {
 
     /// Goes to the field of a choice that must be filled in before copying.
     pub(super) fn ask_for(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.stop_changing(window, cx);
+        // The section has no fields to pick in while you edit.
+        self.set_editing(self.unsaved().is_some(), window, cx);
         // The field only asks to be shown when it gets the keyboard, and it may have it.
         self.show_in_section(name, cx);
         if let Some(entry) = self.section.others.get(name) {
@@ -347,41 +383,6 @@ impl Launcher {
     fn entry_with_keyboard(&self, window: &Window, cx: &App) -> Option<usize> {
         let mut entries = self.entries(cx).into_iter();
         entries.position(|entry| entry.input.focus_handle(cx).is_focused(window))
-    }
-
-    /// Turns the choices into fields to change them in.
-    fn start_changing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rows = self.section.choices.clone().into_iter().map(|choice| {
-            let options = choice.options.iter();
-            let options: Vec<_> = options
-                .map(|option| Self::entry(option, "Choice", window, cx))
-                .collect();
-            let default = options
-                .iter()
-                .find(|entry| Some(&entry.words) == choice.default.as_ref())
-                .map(|entry| entry.input.entity_id());
-            Row {
-                name: Self::entry(&choice.name, "Name", window, cx),
-                options,
-                default,
-                renaming: None,
-            }
-        });
-        self.section.rows = Some(rows.collect());
-        self.set_editing(true, cx);
-        self.section.others.clear();
-        self.unfold(cx);
-        self.keep_keyboard(window, cx);
-    }
-
-    fn stop_changing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.section.rows.is_some() {
-            let caret_placed = self.section.caret_placed;
-            self.show_choices(self.section.choices.clone(), window, cx);
-            self.section.caret_placed = caret_placed;
-        }
-        self.failure = None;
-        cx.notify();
     }
 
     fn typed(
@@ -610,16 +611,16 @@ impl Launcher {
             options: option.iter().cloned().collect(),
             default: option,
         };
+        let row = Self::row(&choice, window, cx);
+        let name = row.name.input.clone();
+        self.section.rows.get_or_insert_default().push(row);
         self.section.choices.push(choice.clone());
-        self.start_changing(window, cx);
+        self.unfold(cx);
         self.choices_changed(cx);
         if in_text {
             self.put_in_text(&choice, place, window, cx);
         }
-        let rows = self.section.rows.iter().flatten();
-        if let Some(name) = rows.last().map(|row| row.name.input.clone()) {
-            self.focus_entry(&name, window, cx);
-        }
+        self.focus_entry(&name, window, cx);
     }
 
     fn put_in_text(
