@@ -182,15 +182,12 @@ impl Launcher {
             Some(prompt) => (
                 prompt.id.to_string(),
                 prompt.label.clone(),
-                snippet(
-                    &prompt.body,
-                    prompt.title.is_none().then_some(&prompt.label),
-                ),
+                snippet(&prompt.body, prompt.title.is_none()),
             ),
             None => (
                 "new".to_owned(),
                 "New prompt".to_owned(),
-                snippet(&self.content(card).text, None),
+                snippet(&self.content(card).text, false),
             ),
         };
         let tags = self.prompt(card).map(|prompt| prompt.tags.join(", "));
@@ -578,12 +575,12 @@ fn copies(count: i64) -> String {
     }
 }
 
-/// The start of a prompt on one line, leaving out the line that is its label.
-fn snippet(text: &str, label: Option<&String>) -> String {
-    let text = text.trim_start();
-    let text = label
-        .and_then(|label| text.strip_prefix(label.as_str()))
-        .unwrap_or(text);
+/// The start of a prompt on one line, without its first line if that is the label.
+fn snippet(text: &str, labelled_by_text: bool) -> String {
+    let mut text = text.trim_start();
+    if labelled_by_text {
+        text = text.split_once('\n').map_or("", |(_, rest)| rest);
+    }
     let mut snippet = String::new();
     for word in text.split_whitespace() {
         if snippet.len() > SNIPPET_LENGTH {

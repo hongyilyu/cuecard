@@ -79,6 +79,7 @@ fn add_prints_the_saved_prompt() {
             "label": "Review",
             "body": "Find bugs.\nBe brief.\n",
             "tags": ["git", "bugs"],
+            "choices": [],
             "copy_count": 0,
         })
     );
@@ -145,6 +146,37 @@ fn edit_needs_something_to_change() {
 }
 
 #[test]
+fn choices_are_saved_and_replaced() {
+    let cuecard = Cuecard::new();
+    let choices = json!([{"name": "Where", "options": ["here", "there"], "default": "there"}]);
+    let prompt = cuecard.json(&["add", "--choices", &choices.to_string()], "Fix {{Where}}");
+    assert_eq!(
+        (&prompt["label"], &prompt["choices"]),
+        (&json!("Fix there"), &choices)
+    );
+    let prompt = cuecard.json(&["edit", "1", "--choices", r#"[{"name": "Where"}]"#], "");
+    assert_eq!(
+        prompt["choices"],
+        json!([{"name": "Where", "options": [], "default": null}])
+    );
+}
+
+#[test]
+fn copy_needs_a_value_for_a_choice_without_options() {
+    let cuecard = Cuecard::new();
+    let ticket = r#"[{"name": "Ticket"}]"#;
+    cuecard.json(&["add", "--choices", ticket], "Fix {{Ticket}}");
+    assert_eq!(
+        cuecard.failure(&["copy", "1"], b""),
+        (1, "missing_value".into())
+    );
+    assert_eq!(
+        cuecard.failure(&["copy", "1", "--set", "Other=1"], b""),
+        (1, "unknown_choice".into())
+    );
+}
+
+#[test]
 fn delete_removes_the_prompt() {
     let cuecard = Cuecard::new();
     let added = cuecard.json(&["add"], "text");
@@ -161,6 +193,10 @@ fn failures_are_json_with_a_code() {
         (&["copy", "9", "--stdin"], b"  \n", (1, "empty_text")),
         (&["add"], b"\xff", (1, "invalid_input")),
         (&["show", "nine"], b"", (2, "usage")),
+        (&["add", "--choices", "Where"], b"text", (2, "usage")),
+        (&["copy", "1", "--set", "Where"], b"", (2, "usage")),
+        (&["copy", "1", "--set", "Where= "], b"", (2, "usage")),
+        (&["copy", "1", "--stdin", "--set", "a=b"], b"", (2, "usage")),
         (&["nonsense"], b"", (2, "usage")),
     ] {
         let (status, code) = cuecard.failure(args, stdin);
@@ -302,6 +338,13 @@ mod linux {
         // Past the holder's 3-second limit for the display to answer.
         thread::sleep(Duration::from_millis(3500));
         assert_eq!(clipboard.get_text().unwrap(), "saved");
+
+        let choices = r#"[{"name": "Where", "options": ["here"]}]"#;
+        cuecard.json(&["add", "--choices", choices], "Look {{Where}}");
+        copy(&["copy", "2"], b"");
+        assert_eq!(clipboard.get_text().unwrap(), "Look here");
+        copy(&["copy", "2", "--set", "Where=over there"], b"");
+        assert_eq!(clipboard.get_text().unwrap(), "Look over there");
 
         let draft = "日本語 draft\n".repeat(100_000);
         copy(&["copy", "1", "--stdin"], draft.as_bytes());
