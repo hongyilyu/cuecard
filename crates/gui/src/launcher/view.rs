@@ -62,14 +62,19 @@ impl Render for Launcher {
             .font_family(self.font.clone())
             .text_size(px(13.))
             .text_color(palette.text)
-            .child(self.render_list(palette, cx))
+            .child(self.render_list(palette, window, cx))
             .child(self.render_page(palette, window, cx));
         frame::frame(content, palette, window)
     }
 }
 
 impl Launcher {
-    fn render_list(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_list(
+        &self,
+        palette: Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let cards = self.cards();
         let list = if cards.is_empty() && self.searching.is_none() && self.failure.is_none() {
             let query = self.search.read(cx).value();
@@ -109,6 +114,11 @@ impl Launcher {
             .flex_col()
             .border_r_1()
             .border_color(palette.line)
+            .child(
+                frame::draggable(div().id("window-buttons"))
+                    .h(frame::buttons_height(window))
+                    .flex_none(),
+            )
             .child(
                 frame::draggable(div().id("search-bar"))
                     .key_context("Search")

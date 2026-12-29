@@ -195,7 +195,7 @@ fn can_be_restored_after_saving(cx: &mut TestAppContext) {
 fn filter_the_list_until_clicked_again(cx: &mut TestAppContext) {
     let library = FakeLibrary::tagged(["code", "git", "git"]);
     let (launcher, cx) = open(library.clone(), cx);
-    let first_tag = gpui::point(gpui::px(20.), gpui::px(46. + 11.));
+    let first_tag = under_search(20., 11., cx);
 
     cx.simulate_click(first_tag, Default::default());
     assert_eq!(filters(&launcher, cx), "[git] code");
@@ -213,10 +213,11 @@ fn filter_the_list_until_clicked_again(cx: &mut TestAppContext) {
 #[gpui::test]
 fn take_a_quick_second_click_as_one_too(cx: &mut TestAppContext) {
     let (launcher, cx) = open(FakeLibrary::tagged(["git", "", ""]), cx);
+    let first_tag = under_search(20., 11., cx);
 
-    click(gpui::point(gpui::px(20.), gpui::px(46. + 11.)), 1, cx);
+    click(first_tag, 1, cx);
     assert_eq!(filters(&launcher, cx), "[git]");
-    click(gpui::point(gpui::px(20.), gpui::px(46. + 11.)), 2, cx);
+    click(first_tag, 2, cx);
 
     assert_eq!(filters(&launcher, cx), "git");
 }
@@ -228,12 +229,12 @@ fn never_make_a_double_click_copy_another_prompt(cx: &mut TestAppContext) {
     press("ctrl-tab primary-t primary-a backspace enter", cx);
 
     // The first prompt leaves the list, and the third moves under the mouse.
-    let second_row = gpui::point(gpui::px(100.), gpui::px(76. + 75.));
+    let second_row = under_search(100., 30. + 75., cx);
     click(second_row, 1, cx);
     click(second_row, 2, cx);
     assert_eq!(library.copied(), []);
 
-    let first_row = gpui::point(gpui::px(100.), gpui::px(76. + 25.));
+    let first_row = under_search(100., 30. + 25., cx);
     click(first_row, 1, cx);
     click(first_row, 2, cx);
     assert_eq!(library.copied(), [(2, "Write a commit message.".into())]);
@@ -283,7 +284,7 @@ fn take_back_the_question_about_deleting(cx: &mut TestAppContext) {
 #[gpui::test]
 fn never_turn_on_another_with_a_double_click(cx: &mut TestAppContext) {
     let (launcher, cx) = open(FakeLibrary::tagged(["git", "code", ""]), cx);
-    let first_tag = gpui::point(gpui::px(20.), gpui::px(46. + 11.));
+    let first_tag = under_search(20., 11., cx);
     press("ctrl-tab ctrl-tab primary-t primary-a backspace enter", cx);
     assert_eq!(filters(&launcher, cx), "[git] code");
 

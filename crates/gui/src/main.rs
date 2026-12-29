@@ -103,8 +103,6 @@ async fn serve(mut requests: UnboundedReceiver<Request>, cx: &mut AsyncApp) {
             let options = cx.update(|cx| window_options(session.size, cx));
             let opened = cx
                 .open_window(options, move |window, cx| {
-                    #[cfg(target_os = "macos")]
-                    window.set_native_titlebar_visibility(false);
                     cx.new(|cx| Launcher::new(library, session, window, cx))
                 })
                 .await;
@@ -152,7 +150,7 @@ fn window_options(size: Option<Size<Pixels>>, cx: &App) -> WindowOptions {
         titlebar: Some(TitlebarOptions {
             title: Some("Cuecard".into()),
             appears_transparent: true,
-            traffic_light_position: None,
+            traffic_light_position: Some(frame::MAC_BUTTONS),
         }),
         app_owns_titlebar_drag: true,
         window_decorations: Some(WindowDecorations::Client),
