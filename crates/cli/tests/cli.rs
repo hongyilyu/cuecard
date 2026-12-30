@@ -3,6 +3,7 @@
 use std::{
     fs,
     io::Write,
+    path::Path,
     process::{Command, Output, Stdio},
 };
 
@@ -14,7 +15,16 @@ struct Cuecard {
 }
 
 impl Cuecard {
+    /// A library with nothing in it, not even the prompt it started with. The next one
+    /// has the ID 2.
     fn new() -> Self {
+        let cuecard = Self::unused();
+        cuecard.json(&["delete", "1"], "");
+        cuecard
+    }
+
+    /// Before the first run, so there is no library yet.
+    fn unused() -> Self {
         Self {
             directory: tempfile::tempdir().unwrap(),
         }
@@ -74,7 +84,7 @@ fn add_prints_the_saved_prompt() {
     assert_eq!(
         prompt,
         json!({
-            "id": 1,
+            "id": 2,
             "title": "Review",
             "label": "Review",
             "body": "Find bugs.\nBe brief.\n",
@@ -87,10 +97,76 @@ fn add_prints_the_saved_prompt() {
 }
 
 #[test]
+fn a_new_library_starts_with_a_prompt_for_agents() {
+    let cuecard = Cuecard::unused();
+    let prompts = cuecard.json(&["list"], "");
+    assert_eq!(prompts.as_array().unwrap().len(), 1);
+    assert_eq!(prompts[0]["title"], "Save a prompt to Cuecard");
+    assert_eq!(prompts[0]["tags"], json!(["cuecard"]));
+    assert_eq!(prompts[0]["choices"][0]["name"], "What");
+    assert_eq!(prompts[0]["parts"][1], json!({"choice": "What"}));
+
+    // The command in it is right, but an agent that runs it without filling it in gets
+    // nothing saved.
+    let text = prompts[0]["body"].as_str().unwrap();
+    let start = text.find("\ncuecard add").unwrap();
+    let end = text.rfind("\nEOF\n").unwrap() + "\nEOF\n".len();
+    let program = Path::new(env!("CARGO_BIN_EXE_cuecard")).parent().unwrap();
+    let mut shell = Command::new("sh");
+    shell
+        .env(
+            "CUECARD_DB",
+            cuecard.directory.path().join("library.sqlite3"),
+        )
+        .env("PATH", format!("{}:/usr/bin:/bin", program.display()));
+    let output = run(&mut shell, &text.as_bytes()[start..end]);
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["error"]["code"], "mismatch");
+    assert_eq!(cuecard.json(&["list"], ""), prompts);
+
+    // Once deleted, it doesn't come back.
+    cuecard.json(&["delete", "1"], "");
+    assert_eq!(cuecard.json(&["list"], ""), json!([]));
+}
+
+#[test]
+fn text_and_choices_have_to_match_unless_told_otherwise() {
+    let cuecard = Cuecard::new();
+    let choices = r#"[{"name": "Where", "options": ["here"]}]"#;
+    let mismatch = (1, "mismatch".to_owned());
+    for (args, text) in [
+        (&["add", "--choices", choices][..], "Fix {{Were}}"),
+        (&["add", "--choices", choices], "Fix it"),
+        (&["add"], "Fix {{Where}}"),
+    ] {
+        assert_eq!(cuecard.failure(args, text.as_bytes()), mismatch, "{text}");
+    }
+    assert_eq!(cuecard.json(&["list"], ""), json!([]));
+
+    let saved = cuecard.json(&["add", "--choices", choices], "Fix {{Where}}");
+    for (args, text) in [
+        (&["edit", "2", "--stdin"][..], "Fix it"),
+        (&["edit", "2", "--choices", "[]"], ""),
+        (&["edit", "2", "--stdin", "--choices", "[]"], "Fix {{Were}}"),
+    ] {
+        assert_eq!(cuecard.failure(args, text.as_bytes()), mismatch, "{args:?}");
+    }
+    assert_eq!(cuecard.json(&["show", "2"], ""), saved);
+    cuecard.json(&["edit", "2", "--stdin", "--choices", "[]"], "Fix it");
+
+    let anyway = ["add", "--allow-mismatch", "--choices", choices];
+    let saved = cuecard.json(&anyway, "Fix {{Were}}");
+    assert_eq!(saved["body"], "Fix {{Were}}");
+    cuecard.json(&["edit", "3", "--title", "Typo"], "");
+    let anyway = ["edit", "3", "--allow-mismatch", "--stdin"];
+    assert_eq!(cuecard.json(&anyway, "{{Wear}}")["body"], "{{Wear}}");
+}
+
+#[test]
 fn prompts_persist_between_runs() {
     let cuecard = Cuecard::new();
     let added = cuecard.json(&["add"], "text");
-    assert_eq!(cuecard.json(&["show", "1"], ""), added);
+    assert_eq!(cuecard.json(&["show", "2"], ""), added);
     assert_eq!(cuecard.json(&["list"], ""), json!([added]));
 }
 
@@ -110,7 +186,7 @@ fn list_filters_by_tag() {
     let cuecard = Cuecard::new();
     cuecard.json(&["add", "--tags", "github"], "review this git diff");
     cuecard.json(&["add"], "review this diff");
-    let tagged = cuecard.json(&["edit", "2", "--tags", "git"], "");
+    let tagged = cuecard.json(&["edit", "3", "--tags", "git"], "");
     assert_eq!(
         cuecard.json(&["list", "--tags", "git", "--query", "review"], ""),
         json!([tagged])
@@ -132,7 +208,7 @@ fn values_can_start_with_a_dash() {
 fn edit_replaces_the_text_and_title() {
     let cuecard = Cuecard::new();
     cuecard.json(&["add", "--title", "Old"], "old");
-    let prompt = cuecard.json(&["edit", "1", "--title", "New", "--stdin"], "new");
+    let prompt = cuecard.json(&["edit", "2", "--title", "New", "--stdin"], "new");
     assert_eq!(
         (&prompt["title"], &prompt["body"]),
         (&json!("New"), &json!("new"))
@@ -143,7 +219,9 @@ fn edit_replaces_the_text_and_title() {
 fn edit_needs_something_to_change() {
     let cuecard = Cuecard::new();
     cuecard.json(&["add"], "text");
-    assert_eq!(cuecard.failure(&["edit", "1"], b""), (2, "usage".into()));
+    for args in [&["edit", "2"][..], &["edit", "2", "--allow-mismatch"]] {
+        assert_eq!(cuecard.failure(args, b""), (2, "usage".into()));
+    }
 }
 
 #[test]
@@ -155,7 +233,7 @@ fn choices_are_saved_and_replaced() {
         (&prompt["label"], &prompt["choices"]),
         (&json!("Fix there"), &choices)
     );
-    let prompt = cuecard.json(&["edit", "1", "--choices", r#"[{"name": "Where"}]"#], "");
+    let prompt = cuecard.json(&["edit", "2", "--choices", r#"[{"name": "Where"}]"#], "");
     assert_eq!(
         prompt["choices"],
         json!([{"name": "Where", "options": [], "default": null}])
@@ -168,11 +246,11 @@ fn copy_needs_a_value_for_a_choice_without_options() {
     let ticket = r#"[{"name": "Ticket"}]"#;
     cuecard.json(&["add", "--choices", ticket], "Fix {{Ticket}}");
     assert_eq!(
-        cuecard.failure(&["copy", "1"], b""),
+        cuecard.failure(&["copy", "2"], b""),
         (1, "missing_value".into())
     );
     assert_eq!(
-        cuecard.failure(&["copy", "1", "--set", "Other=1"], b""),
+        cuecard.failure(&["copy", "2", "--set", "Other=1"], b""),
         (1, "unknown_choice".into())
     );
 }
@@ -181,7 +259,7 @@ fn copy_needs_a_value_for_a_choice_without_options() {
 fn delete_removes_the_prompt() {
     let cuecard = Cuecard::new();
     let added = cuecard.json(&["add"], "text");
-    assert_eq!(cuecard.json(&["delete", "1"], ""), added);
+    assert_eq!(cuecard.json(&["delete", "2"], ""), added);
     assert_eq!(cuecard.json(&["list"], ""), json!([]));
 }
 
@@ -191,6 +269,11 @@ fn failures_are_json_with_a_code() {
     for (args, stdin, expected) in [
         (&["show", "9"][..], &b""[..], (1, "not_found")),
         (&["add"], b"  \n", (1, "empty_text")),
+        (
+            &["add", "--choices", r#"[{"name": "Where"}]"#],
+            b"",
+            (1, "empty_text"),
+        ),
         (&["copy", "9", "--stdin"], b"  \n", (1, "empty_text")),
         (&["add"], b"\xff", (1, "invalid_input")),
         (&["show", "nine"], b"", (2, "usage")),
@@ -241,7 +324,7 @@ fn no_command_prints_readable_help() {
 
 #[test]
 fn simultaneous_first_runs_all_succeed() {
-    let cuecard = Cuecard::new();
+    let cuecard = Cuecard::unused();
     let mut children: Vec<_> = (0..8)
         .map(|_| {
             cuecard
@@ -259,7 +342,8 @@ fn simultaneous_first_runs_all_succeed() {
     for mut child in children {
         assert!(child.wait().unwrap().success());
     }
-    assert_eq!(cuecard.json(&["list"], "").as_array().unwrap().len(), 8);
+    let prompts = cuecard.json(&["list"], "");
+    assert_eq!(prompts.as_array().unwrap().len(), 1 + 8);
 }
 
 #[cfg(target_os = "linux")]
@@ -279,10 +363,10 @@ mod linux {
         let cuecard = Cuecard::new();
         cuecard.json(&["add"], "text");
         assert_eq!(
-            cuecard.failure(&["copy", "1"], b""),
+            cuecard.failure(&["copy", "2"], b""),
             (1, "clipboard".into())
         );
-        assert_eq!(cuecard.json(&["show", "1"], "")["copy_count"], 0);
+        assert_eq!(cuecard.json(&["show", "2"], "")["copy_count"], 0);
     }
 
     #[test]
@@ -340,19 +424,19 @@ mod linux {
         };
         let mut clipboard = Clipboard::new().unwrap();
 
-        copy(&["copy", "1"], b"");
+        copy(&["copy", "2"], b"");
         // Past the holder's 3-second limit for the display to answer.
         thread::sleep(Duration::from_millis(3500));
         assert_eq!(clipboard.get_text().unwrap(), "saved");
 
         let choices = r#"[{"name": "Where", "options": ["here"]}]"#;
         cuecard.json(&["add", "--choices", choices], "Look {{Where}}");
-        copy(&["copy", "2"], b"");
+        copy(&["copy", "3"], b"");
         assert_eq!(clipboard.get_text().unwrap(), "Look here");
         copy(
             &[
                 "copy",
-                "2",
+                "3",
                 "--stdin",
                 "--choices",
                 choices,
@@ -362,13 +446,13 @@ mod linux {
             b"Go {{Where}}",
         );
         assert_eq!(clipboard.get_text().unwrap(), "Go there");
-        copy(&["copy", "2", "--set", "Where=over there"], b"");
+        copy(&["copy", "3", "--set", "Where=over there"], b"");
         assert_eq!(clipboard.get_text().unwrap(), "Look over there");
 
         let draft = "日本語 draft\n".repeat(100_000);
-        copy(&["copy", "1", "--stdin"], draft.as_bytes());
+        copy(&["copy", "2", "--stdin"], draft.as_bytes());
         assert_eq!(clipboard.get_text().unwrap(), draft);
-        let prompt = cuecard.json(&["show", "1"], "");
+        let prompt = cuecard.json(&["show", "2"], "");
         assert_eq!(
             (&prompt["body"], &prompt["copy_count"]),
             (&json!("saved"), &json!(2))

@@ -14,6 +14,8 @@ prompt in a few keystrokes, adapt it for the task at hand, and copy it.
 - A prompt can have tags. Each is one lowercase word.
 - A prompt can leave parts open, each with a name and a list of choices. One of the
   choices is the default.
+- A new library starts with one prompt. It asks an agent to save a prompt with the
+  `cuecard` command.
 
 ### Search and ranking
 
@@ -68,7 +70,8 @@ logic, so the MVP needs no separate core crate.
   search, ranking, and clipboard operations. For a draft, it accepts the
   text through standard input and uses the saved prompt's ID to count the
   copy without storing the draft. It also puts the picked values into a prompt
-  it copies, so the other programs only say what was picked.
+  it copies, so the other programs only say what was picked. It refuses to save a
+  text and choices that don't match, unless told to.
 - **`cuecard-gui`** manages the GPUI window, keyboard navigation, selection,
   and in-memory drafts. It invokes the CLI as a subprocess for all library
   and clipboard operations. To show the picks in a text while you type, it uses
@@ -85,10 +88,10 @@ edit or delete prompts.
 
 ### Agent integration
 
-Provide terminal output that agents can use to find, retrieve, and manage
-prompts. The integration could take the form of a skill file or a
-`cuecard mcp` subcommand that starts a temporary Model Context Protocol
-(MCP) server on demand.
+Agents can save prompts with the `cuecard` command when you paste them the prompt
+that a new library starts with. To let them find and use prompts without being
+asked, Cuecard could add a skill file or a `cuecard mcp` subcommand that starts
+a temporary Model Context Protocol (MCP) server on demand.
 
 Users could also ask an agent to review their conversation history,
 identify frequently repeated prompts missing from the library, and

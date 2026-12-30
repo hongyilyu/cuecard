@@ -66,9 +66,17 @@ enum Command {
         ///
         /// Like [{"name": "Where", "options": ["this repo", "the open PR"]}]. A copy
         /// uses the first option, or the one in "default", unless told otherwise.
-        /// Leave out the options for something that is different each time.
+        /// Leave out the options for something that is different each time. Within single
+        /// quotes in a shell, write an apostrophe as \u0027.
         #[arg(long, value_name = "JSON")]
         choices: Option<Choices>,
+        /// Save it even if the text has a {{name}} without a choice, or a choice isn't in
+        /// the text
+        ///
+        /// Otherwise that is an error, because it is usually a typo. Prompts about
+        /// templates need this.
+        #[arg(long)]
+        allow_mismatch: bool,
     },
     /// Change a saved prompt's title, tags, choices or text
     Edit {
@@ -76,6 +84,9 @@ enum Command {
         id: i64,
         #[command(flatten)]
         changes: EditArgs,
+        /// Save the text and the choices even if they don't match, as for `add`
+        #[arg(long)]
+        allow_mismatch: bool,
     },
     /// Delete a prompt and print what it was
     Delete {
@@ -114,6 +125,8 @@ struct EditArgs {
     #[arg(long, allow_hyphen_values = true)]
     tags: Option<String>,
     /// The new choices, in place of the old ones, written as for `add`. [] removes them
+    ///
+    /// To rename or remove one that the text names, change the text in the same command.
     #[arg(long, value_name = "JSON")]
     choices: Option<Choices>,
     /// Replace the text with standard input
@@ -153,11 +166,22 @@ fn run(command: Command) -> Result<(), Error> {
             title,
             tags,
             choices,
+            allow_mismatch,
         } => {
             let body = read_stdin()?;
-            print(&open_library()?.add(title.as_deref(), &tags, choices.as_ref(), &body)?)
+            print(&open_library()?.add(
+                title.as_deref(),
+                &tags,
+                choices.as_ref(),
+                &body,
+                allow_mismatch,
+            )?)
         }
-        Command::Edit { id, changes } => {
+        Command::Edit {
+            id,
+            changes,
+            allow_mismatch,
+        } => {
             let body = changes.stdin.then(read_stdin).transpose()?;
             print(&open_library()?.edit(
                 id,
@@ -165,6 +189,7 @@ fn run(command: Command) -> Result<(), Error> {
                 changes.tags.as_deref(),
                 changes.choices.as_ref(),
                 body.as_deref(),
+                allow_mismatch,
             )?)
         }
         Command::Delete { id } => print(&open_library()?.delete(id)?),
