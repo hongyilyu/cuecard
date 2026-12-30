@@ -41,7 +41,7 @@ impl Render for Launcher {
             .on_action(cx.listener(Self::cancel))
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::copy))
-            .on_action(cx.listener(Self::copy_number))
+            .on_action(cx.listener(Self::go_to_number))
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::new_prompt))
             .on_action(cx.listener(Self::delete))
@@ -197,7 +197,7 @@ impl Launcher {
     fn render_card(&self, card: Card, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let selected = self.selected == Some(card);
         let edited = self.drafts.contains_key(&card);
-        let copy_keys = self.number(card).map(|number| keys(&number.to_string()));
+        let number_keys = self.number(card).map(|number| keys(&number.to_string()));
         let (key, label, snippet) = match self.prompt(card) {
             Some(prompt) => (
                 prompt.id.to_string(),
@@ -217,7 +217,9 @@ impl Launcher {
             tags.filter(|tags| !tags.is_empty())
                 .map(|tags| format!("Tagged {tags}")),
             edited.then(|| "Edited".to_owned()),
-            copy_keys.as_ref().map(|keys| format!("{keys} copies it")),
+            number_keys
+                .as_ref()
+                .map(|keys| format!("{keys} goes to it")),
         ];
         div()
             .id(SharedString::from(key))
@@ -254,7 +256,7 @@ impl Launcher {
                                     .child(label),
                             )
                             .when(edited, |row| row.child(mark(PENCIL, palette.amber)))
-                            .children(copy_keys.map(|keys| {
+                            .children(number_keys.map(|keys| {
                                 div()
                                     .text_size(px(11.5))
                                     .text_color(palette.secondary)
@@ -272,14 +274,11 @@ impl Launcher {
                     ),
             )
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                // So that the arrow keys and Enter go on from here.
-                this.search
-                    .update(cx, |search, cx| search.focus(window, cx));
-                if this.selected != Some(card) {
-                    // Also on the second click of a double-click: the first can make the
-                    // list move and put another prompt under the mouse.
-                    this.pick(card, window, cx);
-                } else if event.click_count() == 2 {
+                // The second click of a double-click only goes there when the first made the
+                // list move and put another prompt under the mouse.
+                let copies = event.click_count() == 2 && this.selected == Some(card);
+                this.go_to_card(card, window, cx);
+                if copies {
                     this.copy(&Copy, window, cx);
                 }
             }))

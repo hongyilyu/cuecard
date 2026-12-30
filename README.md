@@ -58,7 +58,7 @@ with Ctrl+C when the window closes. **Copy** always keeps it.
 | ↑ ↓ | Move through the list |
 | ↵ in the search or a value | Copy and dismiss |
 | ⌘↵ | Copy and dismiss, from anywhere |
-| ⌘1 to ⌘9 | Copy the prompt with that number in the list and dismiss |
+| ⌘1 to ⌘9 | Go to the prompt with that number in the list. ↵ then copies it |
 | ⇥ | Go from the search to the title, then the values you type, then the text |
 | ⌘E | Edit the prompt, from where the caret is |
 | ⌘T | Edit the tags of the prompt. ↵ there saves |

@@ -104,7 +104,7 @@ fn show_and_copy_what_you_picked(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn are_asked_for_before_copying_when_nothing_is_picked(cx: &mut TestAppContext) {
-    for copy in ["enter", "primary-1", "tab tab primary-enter"] {
+    for copy in ["enter", "primary-1 enter", "tab tab primary-enter"] {
         let library = where_and_ticket();
         let (launcher, cx) = open(library.clone(), cx);
 
