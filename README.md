@@ -129,6 +129,9 @@ press ⌘↵ in the list. It copies the defaults, and asks only if a value has n
 
 Install the command with `cargo install --path crates/cli --locked`.
 
+`add` prints the prompt it saved, with its ID. Use that ID in the other commands. Here
+the first prompt got 2:
+
 ```sh
 cuecard add --title "Code review" < review.md   # save a prompt
 cuecard add --tags "git review" < commit.md     # with tags to find it by
@@ -184,7 +187,7 @@ That prints the new prompt with its ID. If it is 7:
 ```sh
 cuecard copy 7 --set "Ticket=AB-12"                          # …in this repo for AB-12.
 cuecard copy 7 --set "Ticket=AB-12" --set "Where=the docs"   # …in the docs for AB-12.
-echo "Find bugs." | cuecard edit 7 --stdin --choices '[]'    # no more choices
+echo "Find bugs." | cuecard edit 7 --stdin --choices '[]'    # new text, no choices
 ```
 
 The text and the choices have to match. If the text has a `{{name}}` without a choice, or

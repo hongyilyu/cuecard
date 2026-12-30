@@ -8,7 +8,7 @@ pub enum Error {
     NotFound(i64),
     #[error("the prompt text is empty")]
     EmptyText,
-    #[error("{}. Change the text or --choices to match. Only if this is on purpose, as in a prompt about templates, add --allow-mismatch", .0.join("; "))]
+    #[error("{}. Make the text and --choices match, both in one command. Only if this is on purpose, as in a prompt about templates, add --allow-mismatch", .0.join("; "))]
     Mismatch(Vec<String>),
     #[error("there is no choice named `{0}`, only [{1}]")]
     UnknownChoice(String, String),

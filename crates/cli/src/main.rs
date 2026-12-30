@@ -126,7 +126,7 @@ struct EditArgs {
     tags: Option<String>,
     /// The new choices, in place of the old ones, written as for `add`. [] removes them
     ///
-    /// If the text names an old one, change the text in the same command.
+    /// To rename or remove one that the text names, change the text in the same command.
     #[arg(long, value_name = "JSON")]
     choices: Option<Choices>,
     /// Replace the text with standard input
