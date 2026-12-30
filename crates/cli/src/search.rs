@@ -11,10 +11,11 @@ pub struct Query {
 }
 
 struct Term {
-    /// For the title and the text.
-    text: Atom,
-    /// For the tags. Those are saved in lowercase, so capitals don't matter.
+    title: Atom,
+    /// Tags are saved in lowercase, so capitals don't matter.
     tag: Atom,
+    /// Never fuzzy. A long text has the letters of almost any word in order.
+    body: Atom,
 }
 
 /// How well a prompt matched. Greater is better.
@@ -39,8 +40,14 @@ impl Query {
             }
             // nucleo keeps the backslash when the word has non-ASCII letters.
             let word = word.replace(r"\ ", " ");
+            let title = Atom::parse(&word, CaseMatching::Smart, Normalization::Smart);
+            let mut body = title.clone();
+            if body.kind == AtomKind::Fuzzy {
+                body.kind = AtomKind::Substring;
+            }
             let term = Term {
-                text: Atom::parse(&word, CaseMatching::Smart, Normalization::Smart),
+                title,
+                body,
                 tag: Atom::parse(
                     &word.to_lowercase(),
                     CaseMatching::Ignore,
@@ -48,7 +55,7 @@ impl Query {
                 ),
             };
             // An operator with no word yet is a term still being typed.
-            if !term.text.needle_text().is_empty() {
+            if !term.title.needle_text().is_empty() {
                 match groups.last_mut() {
                     Some(group) if joins_previous => group.push(term),
                     _ => groups.push(vec![term]),
@@ -93,14 +100,14 @@ fn term_relevance(
     body: &[char],
     matcher: &mut Matcher,
 ) -> Option<Relevance> {
-    let title_score = score(&term.text, title, matcher);
-    let body_score = score(&term.text, body, matcher);
+    let title_score = score(&term.title, title, matcher);
+    let body_score = score(&term.body, body, matcher);
     let tag_scores = tags
         .iter()
         .map(|tag| score(&term.tag, tag, matcher))
         .collect::<Vec<_>>();
     // An exclusion has to hold for all of them.
-    if term.text.negative
+    if term.title.negative
         && (title_score.is_none() || body_score.is_none() || tag_scores.contains(&None))
     {
         return None;
@@ -121,7 +128,7 @@ fn score(term: &Atom, field: &[char], matcher: &mut Matcher) -> Option<u16> {
         return score;
     }
     // nucleo misses `'word` at the very end, and can settle for scattered letters in
-    // a long text or for the "test" in "latest". So score the word at every place it
+    // a long title or for the "test" in "latest". So score the word at every place it
     // could end, with the case rules `term.score` left in the matcher.
     let word = (1..=field.len())
         .filter_map(|end| matcher.postfix_match(field.slice(..end), term.needle_text()))
@@ -180,6 +187,15 @@ mod tests {
     fn letters_match_in_order_with_gaps() {
         assert!(finds("cdrvw"));
         assert!(!finds("wvrdc"));
+    }
+
+    #[test]
+    fn letters_scattered_over_the_text_do_not_match() {
+        let text = "Cut every cache that no one asked for or read.";
+        assert!(relevance("cuecard", None, text).is_none());
+        assert!(relevance("cuecard", Some("Cut every card"), text).is_some());
+        assert!(relevance("ever", None, text).is_some());
+        assert!(relevance("docker | cuecard", None, text).is_none());
     }
 
     #[test]
@@ -267,11 +283,11 @@ mod tests {
 
     #[test]
     fn whole_words_beat_scattered_letters() {
-        let word = relevance("review this", None, "please review this");
+        let word = relevance("review this", Some("please review this"), "text");
         let scattered = relevance(
             "review this",
-            None,
-            "re-read every line within reason, wow, this",
+            Some("re-read every line within reason, wow, this"),
+            "text",
         );
         assert!(scattered.is_some());
         assert!(word > scattered);
@@ -334,10 +350,10 @@ mod tests {
     }
 
     #[test]
-    fn a_whole_word_deep_in_a_long_text_beats_scattered_letters() {
+    fn a_whole_word_deep_in_a_long_title_beats_scattered_letters() {
         let long = format!("{} commit", "come mid it. ".repeat(3_000));
-        let word = relevance("commit", None, &long);
-        let scattered = relevance("commit", None, "come mid it.");
+        let word = relevance("commit", Some(&long), "text");
+        let scattered = relevance("commit", Some("come mid it."), "text");
         assert!(scattered.is_some());
         assert!(word > scattered);
     }
@@ -359,7 +375,7 @@ mod tests {
 
     #[test]
     fn the_better_field_decides() {
-        let both = relevance("commit", Some("Commit"), "come to my next visit");
+        let both = relevance("commit", Some("Commit"), "recommit");
         let title = relevance("commit", Some("Commit"), "text");
         assert!(title.is_some());
         assert_eq!(both, title);

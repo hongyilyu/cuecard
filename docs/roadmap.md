@@ -19,7 +19,8 @@ prompt in a few keystrokes, adapt it for the task at hand, and copy it.
 
 ### Search and ranking
 
-- Fuzzy search works like fzf and matches titles, tags and prompt text.
+- Search works like fzf. It matches titles and tags fuzzily. In the prompt text a word
+  has to be there as typed, because a long text has the letters of almost any word.
 - You can list only the prompts with a tag, and search among those.
 - The library shows the most frequently copied prompts first. Search results
   show the most relevant first, and copy count breaks ties.

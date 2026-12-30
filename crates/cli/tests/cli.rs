@@ -174,7 +174,7 @@ fn prompts_persist_between_runs() {
 fn list_filters_by_query() {
     let cuecard = Cuecard::new();
     cuecard.json(&["add"], "write a commit message");
-    let review = cuecard.json(&["add"], "review this diff");
+    let review = cuecard.json(&["add", "--title", "Code review"], "review this diff");
     assert_eq!(
         cuecard.json(&["list", "--query", "rvw diff"], ""),
         json!([review])
