@@ -29,6 +29,7 @@ fn picks_up_where_the_old_one_was(cx: &mut TestAppContext) {
         place: Some(Place {
             card,
             caret: Some((Field::Text, 8..8)),
+            editing: true,
         }),
         drafts: HashMap::from([(card, draft)]),
         ..Default::default()
@@ -47,6 +48,7 @@ fn picks_up_a_new_prompt_with_nothing_in_it(cx: &mut TestAppContext) {
         place: Some(Place {
             card: Card::New,
             caret: Some((Field::Text, 0..0)),
+            editing: true,
         }),
         ..Default::default()
     };
@@ -68,6 +70,7 @@ fn picks_up_in_the_middle_of_a_tag(cx: &mut TestAppContext) {
         place: Some(Place {
             card,
             caret: Some((Field::Tags, 7..7)),
+            editing: true,
         }),
         drafts: HashMap::from([(card, draft)]),
         ..Default::default()
@@ -90,6 +93,7 @@ fn picks_up_a_selection_that_starts_inside_a_tag(cx: &mut TestAppContext) {
         place: Some(Place {
             card,
             caret: Some((Field::Tags, 1..8)),
+            editing: true,
         }),
         drafts: HashMap::from([(card, draft)]),
         ..Default::default()
@@ -111,6 +115,7 @@ fn picks_up_in_the_title_and_the_tags_too(cx: &mut TestAppContext) {
             place: Some(Place {
                 card: Card::Saved(2),
                 caret: Some((field, end..end)),
+                editing: true,
             }),
             ..Default::default()
         };

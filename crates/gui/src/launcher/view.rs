@@ -7,7 +7,7 @@ use gpui::{
 };
 use gpui_base::input::{Input, InputBaseState, InputEditorStyle, InputModeKind};
 
-use super::{Cancel, Card, ConfirmDelete, Copy, Delete, Launcher, NewPrompt, choices::fill};
+use super::{Cancel, Card, ConfirmDelete, Copy, Delete, Edit, Launcher, NewPrompt, choices::fill};
 use crate::{
     cli::Picks,
     frame,
@@ -20,10 +20,16 @@ const SNIPPET_LENGTH: usize = 120;
 impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Palette::new(window.appearance());
-        style_field(&self.search, palette, cx);
-        style_field(&self.title, palette, cx);
-        style_field(&self.text, palette, cx);
-        style_field(&self.tags, palette, cx);
+        style_field(&self.search, palette.amber, palette, cx);
+        // Where you can't type, the caret only shows where you are.
+        let caret = if self.editing {
+            palette.amber
+        } else {
+            palette.faint
+        };
+        style_field(&self.title, caret, palette, cx);
+        style_field(&self.text, caret, palette, cx);
+        style_field(&self.tags, caret, palette, cx);
 
         let content = div()
             .id("launcher")
@@ -44,6 +50,7 @@ impl Render for Launcher {
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::previous_tag))
             .on_action(cx.listener(Self::next_tag))
+            .on_action(cx.listener(Self::edit))
             .on_action(cx.listener(Self::edit_search))
             .on_action(cx.listener(Self::edit_title))
             .on_action(cx.listener(Self::edit_text))
@@ -294,9 +301,6 @@ impl Launcher {
                     .justify_end()
                     .gap(px(2.))
                     .px(px(10.))
-                    .when(self.can_start_choices(), |bar| {
-                        bar.child(self.render_start_choices(palette, cx))
-                    })
                     .when(self.selected.is_some(), |bar| {
                         bar.child(icon_button("delete", "Delete", TRASH, palette).on_click(
                             cx.listener(|this, _, window, cx| this.delete(&Delete, window, cx)),
@@ -395,7 +399,7 @@ impl Launcher {
                 .whitespace_normal()
                 .line_clamp(3)
                 .text_color(palette.red)
-        } else if self.editing().is_some() {
+        } else if self.editing {
             status("".into())
         } else {
             let copies = self
@@ -415,12 +419,16 @@ impl Launcher {
         // A click can put another of these buttons under the mouse, and the second click
         // of a double-click wasn't meant for it.
         footer
-            .when(self.editing().is_some(), |footer| {
+            .when(self.editing, |footer| {
+                let label = match self.unsaved() {
+                    Some(_) => "Cancel",
+                    None => "Done",
+                };
                 // Lines the word up with the text above.
                 footer
                     .pl(px(17.))
                     .child(
-                        button("cancel", "Cancel", "Esc", palette).on_click(cx.listener(
+                        button("cancel", label, "Esc", palette).on_click(cx.listener(
                             |this, event: &ClickEvent, window, cx| {
                                 if event.click_count() == 1 {
                                     this.cancel(&Cancel, window, cx);
@@ -430,10 +438,16 @@ impl Launcher {
                     )
             })
             .child(status)
+            .when(self.selected.is_some() && !self.editing, |footer| {
+                footer.child(
+                    button("edit", "Edit", &keys("E"), palette)
+                        .on_click(cx.listener(|this, _, window, cx| this.edit(&Edit, window, cx))),
+                )
+            })
             .when(
                 self.selected.is_some_and(|card| self.has_text(card)),
                 |footer| {
-                    let label = match self.editing() {
+                    let label = match self.unsaved() {
                         Some(_) => "Save and Copy",
                         None => "Copy",
                     };
@@ -453,6 +467,7 @@ impl Launcher {
 
 pub fn style_field<M: InputModeKind>(
     field: &Entity<InputBaseState<M>>,
+    caret: Hsla,
     palette: Palette,
     cx: &mut App,
 ) {
@@ -461,7 +476,7 @@ pub fn style_field<M: InputModeKind>(
             foreground: palette.text,
             muted_foreground: palette.faint,
             selection: palette.highlight,
-            caret: palette.amber,
+            caret,
             ..Default::default()
         });
     });

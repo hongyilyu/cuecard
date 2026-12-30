@@ -60,13 +60,14 @@ with Ctrl+C when the window closes. **Copy** always keeps it.
 | ⌘↵ | Copy and dismiss, from anywhere |
 | ⌘1 to ⌘9 | Copy the prompt with that number in the list and dismiss |
 | ⇥ | Go from the search to the title, then the values you type, then the text |
-| ⌘T | Go to the tags of the prompt. ↵ there saves |
+| ⌘E | Edit the prompt, from where the caret is |
+| ⌘T | Edit the tags of the prompt. ↵ there saves |
 | ⌘F | Go back to the search |
 | ⌃⇥ | List only the prompts with the next tag. ⇧⌃⇥ goes back |
 | ⌘S | Save without copying |
 | ⌘N | Write a new prompt |
 | ⇧⌘⌫, then ↵ | Delete |
-| Esc | Cancel your changes, or else dismiss |
+| Esc | Cancel your changes or stop editing, or else dismiss |
 | ⌘W | Dismiss |
 
 On Linux, use Ctrl for ⌘. If your keyboard needs Shift to type a digit, hold it for
@@ -87,18 +88,18 @@ defaults again.
 
 - **Pick** — Click a choice, or **Other…** to type something for this copy only. If a
   value has no choices and is still empty, **Copy** takes you to its field first.
-- **Change what you start with** — Point at a choice and click the pin at its top left.
-- **Make one** — Select words in the text and click the sliders at the top right. The
-  words become the first choice of a new value. Give it a name and add more choices.
-  For another value, click **Edit choices**, then **New value**.
-- **Change them** — Click **Edit choices**. A new name changes in the text too. Removing
+- **Make one** — Click **Edit**, select words in the text and click **New value**. The
+  words become its first choice. Give it a name and add more choices.
+- **Change them** — Click **Edit**. A new name changes in the text too. Removing
   a value leaves the words you see. **Insert at cursor** puts a value in the text,
   also a second time. You can also type its name in the text, as `{{name}}`.
+- **Change what you start with** — Click **Edit**, point at a choice and click the pin at
+  its top left.
 - **Fold the section away** — Click **Choices**. The line then lists what is picked.
 
-In the text, a value is one piece. Click it to see where to change it, or type to
-replace it with your own words. Changing a name or removing a value starts the undo
-history of the text over.
+In the text, a value is one piece. Click it to see where to change it, or click
+**Edit** and type to replace it with your own words. Changing a name or removing a
+value starts the undo history of the text over.
 
 ## Raycast extension
 
@@ -227,9 +228,12 @@ something else or log out.
   Click one to list only its prompts, and again to list them all. A search then
   looks only at those.
 - The tags of a prompt are below its text.
-- Select a prompt to see its full plain text in the right pane and edit it
-  directly. A pencil in the list marks what isn't saved. **Cancel** drops those
-  changes, and so does closing the window.
+- Select a prompt to see its full plain text in the right pane. Click **Edit** to
+  change it and its choices. Before that, a click in the text and a stray key change
+  nothing.
+- A pencil in the list marks what isn't saved. **Cancel** drops those changes, and so
+  does closing the window. Editing ends with that, with **Done**, or when you go to
+  another prompt.
 - Choose **Copy** to put the text on the clipboard and dismiss the window. If you
   changed the prompt, this is **Save and Copy**. A successful copy adds one to
   the prompt's count. Browsing and editing leave the count unchanged.

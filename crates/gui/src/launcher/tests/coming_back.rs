@@ -32,7 +32,7 @@ fn keeps_changes_to_a_prompt_deleted_elsewhere(cx: &mut TestAppContext) {
     let library = FakeLibrary::with(PROMPTS);
     library.edit_elsewhere(1, None, Some("git"), None).unwrap();
     let (launcher, cx) = open(library.clone(), cx);
-    press("tab tab x", cx);
+    press("primary-e x", cx);
 
     meanwhile(cx, || {
         library.delete(1).unwrap();
@@ -52,7 +52,7 @@ fn keeps_changes_to_a_prompt_deleted_elsewhere(cx: &mut TestAppContext) {
 #[gpui::test]
 fn keeps_a_space_at_the_end_of_the_title(cx: &mut TestAppContext) {
     let (launcher, cx) = open(FakeLibrary::with(PROMPTS), cx);
-    press("tab space", cx);
+    press("tab primary-e space", cx);
 
     meanwhile(cx, || {});
     cx.simulate_input("again");
@@ -103,7 +103,7 @@ fn shows_changes_made_elsewhere(cx: &mut TestAppContext) {
 fn saves_only_your_changes(cx: &mut TestAppContext) {
     let library = FakeLibrary::with(PROMPTS);
     let (_, cx) = open(library.clone(), cx);
-    press("tab !", cx);
+    press("tab primary-e !", cx);
 
     meanwhile(cx, || {
         library
@@ -121,7 +121,7 @@ fn saves_only_your_changes(cx: &mut TestAppContext) {
 fn leaves_your_draft_alone(cx: &mut TestAppContext) {
     let library = FakeLibrary::with(PROMPTS);
     let (launcher, cx) = open(library.clone(), cx);
-    press("tab tab x", cx);
+    press("primary-e x", cx);
 
     meanwhile(cx, || {
         library

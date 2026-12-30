@@ -131,7 +131,7 @@ fn added_elsewhere_are_not_yours_to_undo(cx: &mut TestAppContext) {
     let library = FakeLibrary::with(PROMPTS);
     let (launcher, cx) = open(library.clone(), cx);
 
-    press("tab !", cx);
+    press("tab primary-e !", cx);
     library.edit_elsewhere(1, None, Some("git"), None).unwrap();
     press("primary-s primary-t", cx);
     assert_eq!(tags(&launcher, cx), "git ");
@@ -243,7 +243,7 @@ fn never_make_a_double_click_copy_another_prompt(cx: &mut TestAppContext) {
 fn leave_your_place_alone_when_chosen(cx: &mut TestAppContext) {
     let (launcher, cx) = open(FakeLibrary::tagged(["git", "", ""]), cx);
 
-    press("tab tab x ctrl-tab tab tab primary-z", cx);
+    press("primary-e x ctrl-tab tab tab primary-z", cx);
 
     assert_eq!(filters(&launcher, cx), "[git]");
     assert_eq!(page(&launcher, cx).1, "Find bugs.");
@@ -253,7 +253,7 @@ fn leave_your_place_alone_when_chosen(cx: &mut TestAppContext) {
 fn change_nothing_about_the_keys_when_there_are_none(cx: &mut TestAppContext) {
     let (launcher, cx) = open(FakeLibrary::with(PROMPTS), cx);
 
-    press("tab tab ctrl-tab x", cx);
+    press("primary-e ctrl-tab x", cx);
 
     assert_eq!(page(&launcher, cx).1, "xFind bugs.");
 }
@@ -264,7 +264,7 @@ fn change_nothing_about_the_keys_when_a_search_finds_none(cx: &mut TestAppContex
     cx.simulate_input("error");
     cx.run_until_parked();
 
-    press("tab tab ctrl-tab x", cx);
+    press("primary-e ctrl-tab x", cx);
 
     assert_eq!(page(&launcher, cx).1, "xExplain this error.");
 }

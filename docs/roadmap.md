@@ -33,6 +33,8 @@ prompt in a few keystrokes, adapt it for the task at hand, and copy it.
 - The left pane contains the search field, the tags to filter by and the prompt
   list. The right pane shows the selected prompt in a plain-text editor without
   Markdown rendering, with its tags below.
+- The right pane takes changes only after you choose **Edit**, also to the choices, so
+  that a stray key does nothing.
 - Use the keyboard to search, move through results, edit the selection,
   copy a prompt, or dismiss the window. The first nine prompts each show a
   number key that copies them.
@@ -48,10 +50,12 @@ without saving it, select it all and copy it as in any other app.
 
 | Action | Result |
 | --- | --- |
+| **Edit** | Let you change the title, the text and the tags. |
 | **Copy** | Copy the prompt to the clipboard. On success, count the copy and dismiss the window. |
 | **Save and Copy** | Takes the place of **Copy** while there are changes. Save them, then copy. |
 | **Save** | Save the changes and stay. It has a keyboard shortcut, not a button. |
-| **Cancel** | Discard the changes to this prompt and stay. |
+| **Cancel** | Discard the changes to this prompt, stop editing and stay. |
+| **Done** | Takes the place of **Cancel** while there are no changes. Stop editing and stay. |
 | **Dismiss** | Discard all unsaved drafts. Reopening the window shows the saved prompts. |
 
 ### CLI and architecture

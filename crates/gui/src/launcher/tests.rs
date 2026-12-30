@@ -1,5 +1,6 @@
 mod choices;
 mod coming_back;
+mod editing;
 mod replacement_window;
 mod save;
 mod tags;
@@ -293,7 +294,7 @@ mod copy {
         let library = FakeLibrary::with(PROMPTS);
         let (_, cx) = open(library.clone(), cx);
 
-        press("tab tab", cx);
+        press("primary-e", cx);
         cx.simulate_input("Quickly: ");
         press("primary-enter", cx);
 
@@ -321,7 +322,7 @@ mod copy {
         let library = FakeLibrary::with(PROMPTS);
         let (launcher, cx) = open(library.clone(), cx);
 
-        press("tab tab x", cx);
+        press("primary-e x", cx);
         *library.broken.lock().unwrap() = true;
         press("primary-enter", cx);
 
@@ -402,7 +403,7 @@ mod copy {
         let library = FakeLibrary::with(PROMPTS);
         let (launcher, cx) = open(library.clone(), cx);
 
-        press("tab tab primary-a backspace primary-n", cx);
+        press("primary-e primary-a backspace primary-n", cx);
         assert_eq!(numbers(&launcher, cx), [None, None, Some(2), Some(3)]);
 
         press("primary-1 x", cx);
@@ -482,7 +483,7 @@ mod drafts {
     fn survive_a_look_at_another_prompt(cx: &mut TestAppContext) {
         let (launcher, cx) = open(FakeLibrary::with(PROMPTS), cx);
 
-        press("tab tab", cx);
+        press("primary-e", cx);
         cx.simulate_input("Quickly: ");
         press("primary-f down", cx);
         assert_eq!(page(&launcher, cx).1, "Write a commit message.");
@@ -495,7 +496,7 @@ mod drafts {
     fn end_when_the_text_is_as_saved_again(cx: &mut TestAppContext) {
         let (launcher, cx) = open(FakeLibrary::with(PROMPTS), cx);
 
-        press("tab tab x", cx);
+        press("primary-e x", cx);
         assert!(has_drafts(&launcher, cx));
         press("backspace", cx);
 
@@ -507,7 +508,7 @@ mod drafts {
         let library = FakeLibrary::with(PROMPTS);
         let (_, cx) = open(library.clone(), cx);
 
-        press("tab tab x primary-w", cx);
+        press("primary-e x primary-w", cx);
 
         assert!(!is_open(cx));
         assert_eq!(library.bodies()[0], "Find bugs.");
@@ -522,7 +523,7 @@ mod cancel {
         let library = FakeLibrary::with(PROMPTS);
         let (launcher, cx) = open(library.clone(), cx);
 
-        press("down tab tab x escape", cx);
+        press("down primary-e x escape", cx);
         assert!(is_open(cx));
         assert!(!has_drafts(&launcher, cx));
         assert_eq!(page(&launcher, cx).1, "Write a commit message.");
@@ -536,7 +537,7 @@ mod cancel {
     fn leaves_the_changes_to_other_prompts(cx: &mut TestAppContext) {
         let (launcher, cx) = open(FakeLibrary::with(PROMPTS), cx);
 
-        press("tab tab x primary-f down tab tab y escape up", cx);
+        press("primary-e x primary-f down primary-e y escape up", cx);
 
         assert_eq!(page(&launcher, cx).1, "xFind bugs.");
     }
@@ -546,7 +547,7 @@ mod cancel {
         let library = FakeLibrary::with(PROMPTS);
         let (_, cx) = open(library.clone(), cx);
 
-        press("down tab tab x escape enter", cx);
+        press("down primary-e x escape enter", cx);
 
         assert_eq!(library.copied(), [(2, "Write a commit message.".into())]);
     }
@@ -570,7 +571,7 @@ mod cancel {
         let library = FakeLibrary::with(PROMPTS);
         let (_, cx) = open(library.clone(), cx);
 
-        press("tab tab x", cx);
+        press("primary-e x", cx);
         cx.update(|window, cx| window.dispatch_action(Box::new(Save), cx));
         press("escape", cx);
 
@@ -583,10 +584,18 @@ mod cancel {
         let library = FakeLibrary::with(PROMPTS);
         let (launcher, cx) = open(library.clone(), cx);
 
-        press("tab tab x", cx);
+        press("primary-e x", cx);
         launcher.update_in(cx, |launcher, window, cx| {
             let card = Card::Saved(1);
-            launcher.find(Some(Place { card, caret: None }), window, cx);
+            launcher.find(
+                Some(Place {
+                    card,
+                    caret: None,
+                    editing: true,
+                }),
+                window,
+                cx,
+            );
             launcher.stay = true;
             launcher.copy(&Copy, window, cx);
             launcher.cancel(&Cancel, window, cx);
@@ -601,7 +610,7 @@ mod cancel {
     fn takes_a_double_click_as_one(cx: &mut TestAppContext) {
         let (launcher, cx) = open(FakeLibrary::with(PROMPTS), cx);
 
-        press("tab tab x primary-n y", cx);
+        press("primary-e x primary-n y", cx);
         let size = cx.update(|window, _| window.viewport_size());
         let position = gpui::point(gpui::px(300.), size.height - gpui::px(22.));
         for click_count in [1, 2] {
@@ -619,7 +628,7 @@ mod close {
         let library = FakeLibrary::with(PROMPTS);
         let (_, cx) = open(library.clone(), cx);
 
-        press("tab tab x", cx);
+        press("primary-e x", cx);
         cx.update(|window, cx| window.dispatch_action(Box::new(Save), cx));
         cx.update(|window, cx| window.dispatch_action(Box::new(Dismiss), cx));
 
@@ -632,7 +641,7 @@ mod close {
         let library = FakeLibrary::with(PROMPTS);
         let (launcher, cx) = open(library.clone(), cx);
 
-        press("tab tab x", cx);
+        press("primary-e x", cx);
         *library.broken.lock().unwrap() = true;
         cx.update(|window, cx| window.dispatch_action(Box::new(Save), cx));
         cx.update(|window, cx| window.dispatch_action(Box::new(Dismiss), cx));
@@ -683,7 +692,7 @@ mod toggle {
     fn leaves_unsaved_text_alone(cx: &mut TestAppContext) {
         let (launcher, cx) = open_in_front(cx);
 
-        press("tab tab x", cx);
+        press("primary-e x", cx);
         toggle(&launcher, cx);
 
         assert!(is_open(cx));
