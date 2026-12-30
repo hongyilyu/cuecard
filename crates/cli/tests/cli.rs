@@ -269,7 +269,11 @@ fn failures_are_json_with_a_code() {
     for (args, stdin, expected) in [
         (&["show", "9"][..], &b""[..], (1, "not_found")),
         (&["add"], b"  \n", (1, "empty_text")),
-        (&["edit", "1", "--stdin"], b"\n", (1, "empty_text")),
+        (
+            &["add", "--choices", r#"[{"name": "Where"}]"#],
+            b"",
+            (1, "empty_text"),
+        ),
         (&["copy", "9", "--stdin"], b"  \n", (1, "empty_text")),
         (&["add"], b"\xff", (1, "invalid_input")),
         (&["show", "nine"], b"", (2, "usage")),

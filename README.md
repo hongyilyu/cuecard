@@ -135,20 +135,20 @@ cuecard add --tags "git review" < commit.md     # with tags to find it by
 cuecard list                                    # most copied first
 cuecard list --query "rvw diff"                 # most relevant first
 cuecard list --tags "git"                       # only what is tagged git
-cuecard show 1
-cuecard edit 1 --title "Review"                 # a blank title removes it
-cuecard edit 1 --tags "review"                  # replace the tags, "" removes them
-cuecard edit 1 --stdin < review.md              # replace the text
-cuecard copy 1                                  # copy the saved text
-cuecard copy 1 --stdin < draft.md               # copy a draft without saving it
-cuecard delete 1                                # prints the deleted prompt
+cuecard show 2
+cuecard edit 2 --title "Review"                 # a blank title removes it
+cuecard edit 2 --tags "review"                  # replace the tags, "" removes them
+cuecard edit 2 --stdin < review.md              # replace the text
+cuecard copy 2                                  # copy the saved text
+cuecard copy 2 --stdin < draft.md               # copy a draft without saving it
+cuecard delete 2                                # prints the deleted prompt
 ```
 
 Commands never ask for input. `list` prints a JSON array and the others print
 one prompt:
 
 ```json
-{"id":1,"title":null,"label":"Find bugs.","body":"Find bugs.\nBe brief.","parts":[{"text":"Find bugs.\nBe brief."}],"tags":["review"],"choices":[],"copy_count":0}
+{"id":2,"title":null,"label":"Find bugs.","body":"Find bugs.\nBe brief.","parts":[{"text":"Find bugs.\nBe brief."}],"tags":["review"],"choices":[],"copy_count":0}
 ```
 
 Failures print `{"error":{"code":"…","message":"…"}}` to standard error and exit
@@ -184,13 +184,14 @@ That prints the new prompt with its ID. If it is 7:
 ```sh
 cuecard copy 7 --set "Ticket=AB-12"                          # …in this repo for AB-12.
 cuecard copy 7 --set "Ticket=AB-12" --set "Where=the docs"   # …in the docs for AB-12.
-echo "Find bugs." | cuecard edit 7 --stdin --choices '[]'    # removes the choices
+echo "Find bugs." | cuecard edit 7 --stdin --choices '[]'    # no more choices
 ```
 
 The text and the choices have to match. If the text has a `{{name}}` without a choice, or
-a choice isn't in the text, `add` and `edit` save nothing and the error lists each one. So
-change both in one `edit`. To save them anyway, as for a prompt about templates, add
-`--allow-mismatch`. The desktop app always does, because you see there what is missing.
+a choice isn't in the text, `add` saves nothing and the error lists each one. So does an
+`edit` that changes either of them, so change both in one command. To save them anyway, as
+for a prompt about templates, add `--allow-mismatch`. The desktop app always does, because
+you see there what is missing.
 
 To fill in a draft without saving it, give `copy` its choices too, as in
 `cuecard copy 7 --stdin --choices '[…]' --set "Ticket=AB-12" < draft.md`. Without

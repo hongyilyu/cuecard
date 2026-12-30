@@ -125,6 +125,8 @@ struct EditArgs {
     #[arg(long, allow_hyphen_values = true)]
     tags: Option<String>,
     /// The new choices, in place of the old ones, written as for `add`. [] removes them
+    ///
+    /// If the text names an old one, change the text in the same command.
     #[arg(long, value_name = "JSON")]
     choices: Option<Choices>,
     /// Replace the text with standard input
@@ -167,13 +169,13 @@ fn run(command: Command) -> Result<(), Error> {
             allow_mismatch,
         } => {
             let body = read_stdin()?;
-            if !allow_mismatch {
-                choices
-                    .as_ref()
-                    .unwrap_or(&Choices::default())
-                    .check(&body)?;
-            }
-            print(&open_library()?.add(title.as_deref(), &tags, choices.as_ref(), &body)?)
+            print(&open_library()?.add(
+                title.as_deref(),
+                &tags,
+                choices.as_ref(),
+                &body,
+                allow_mismatch,
+            )?)
         }
         Command::Edit {
             id,
@@ -181,19 +183,13 @@ fn run(command: Command) -> Result<(), Error> {
             allow_mismatch,
         } => {
             let body = changes.stdin.then(read_stdin).transpose()?;
-            let library = open_library()?;
-            // Skipped for a new title or new tags, so that a prompt saved anyway can get them.
-            if !allow_mismatch && (body.is_some() || changes.choices.is_some()) {
-                let saved = library.show(id)?;
-                let choices = changes.choices.as_ref().unwrap_or(&saved.choices);
-                choices.check(body.as_deref().unwrap_or(&saved.body))?;
-            }
-            print(&library.edit(
+            print(&open_library()?.edit(
                 id,
                 changes.title.as_deref(),
                 changes.tags.as_deref(),
                 changes.choices.as_ref(),
                 body.as_deref(),
+                allow_mismatch,
             )?)
         }
         Command::Delete { id } => print(&open_library()?.delete(id)?),
@@ -225,13 +221,8 @@ fn open_library() -> Result<Library, Error> {
     Library::open(&path)
 }
 
-/// The text of a prompt, which is never blank.
 fn read_stdin() -> Result<String, Error> {
-    let text = io::read_to_string(io::stdin()).map_err(Error::Input)?;
-    if text.trim().is_empty() {
-        return Err(Error::EmptyText);
-    }
-    Ok(text)
+    io::read_to_string(io::stdin()).map_err(Error::Input)
 }
 
 fn print(value: &impl Serialize) -> Result<(), Error> {
