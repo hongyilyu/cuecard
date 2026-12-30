@@ -57,12 +57,12 @@ actions!(
     ]
 );
 
-/// Copies the prompt with this number in the list, counting from 1.
+/// Goes to the prompt with this number in the list, counting from 1.
 #[derive(Clone, PartialEq, Action)]
 #[action(namespace = launcher, no_json)]
-struct CopyNumber(usize);
+struct GoToNumber(usize);
 
-/// How many prompts at the top of the list have a number to copy them with.
+/// How many prompts at the top of the list have a number to go to them with.
 const NUMBERED: usize = 9;
 
 /// The key held with Command on macOS and with Control elsewhere.
@@ -104,7 +104,7 @@ pub fn bind_keys(cx: &mut App) {
     ];
     cx.bind_keys(
         iter::zip(numbers, 1..)
-            .map(|(keys, number)| KeyBinding::new(keys, CopyNumber(number), Some("Launcher"))),
+            .map(|(keys, number)| KeyBinding::new(keys, GoToNumber(number), Some("Launcher"))),
     );
     // Keys the text fields would otherwise use themselves.
     cx.bind_keys([
@@ -135,13 +135,6 @@ enum Card {
     /// A prompt being written, not in the library yet.
     New,
     Saved(i64),
-}
-
-/// Which prompt to copy.
-#[derive(Debug, Clone, Copy)]
-enum Which {
-    Selected,
-    Number(usize),
 }
 
 /// What someone outside the window wants from it.
@@ -215,8 +208,8 @@ pub struct Launcher {
     searching: Option<Task<()>>,
     /// What it finds shouldn't move the selection.
     stay: bool,
-    /// What to copy, asked for before the search it was meant for had finished.
-    copy_when_found: Option<Which>,
+    /// You asked to copy before the search it was meant for had finished.
+    copy_when_found: bool,
     /// The save, copy or deletion in progress. There is only ever one.
     working: Option<Task<()>>,
     /// What that is saving.
@@ -336,7 +329,7 @@ impl Launcher {
             confirming_delete: false,
             searching: None,
             stay: false,
-            copy_when_found: None,
+            copy_when_found: false,
             working: None,
             saving: None,
             dismiss_when_done: false,
@@ -417,7 +410,7 @@ impl Launcher {
             }
             Ok(prompts)
         });
-        self.copy_when_found = None;
+        self.copy_when_found = false;
         self.stay = false;
         self.searching = Some(cx.spawn_in(window, async move |this, cx| {
             let found = search.await;
@@ -436,7 +429,7 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) {
         self.searching = None;
-        let copy = self.copy_when_found.take();
+        let copy = mem::take(&mut self.copy_when_found);
         match found {
             Ok(prompts) => {
                 self.prompts = prompts;
@@ -456,12 +449,8 @@ impl Launcher {
                 } else {
                     self.select(self.best(), window, cx);
                 }
-                match copy {
-                    Some(Which::Selected) => self.copy(&Copy, window, cx),
-                    Some(Which::Number(number)) => {
-                        self.copy_number(&CopyNumber(number), window, cx);
-                    }
-                    None => {}
+                if copy {
+                    self.copy(&Copy, window, cx);
                 }
             }
             Err(error) => {
@@ -608,6 +597,34 @@ impl Launcher {
         self.stay = true;
         self.failure = None;
         self.select(Some(card), window, cx);
+    }
+
+    /// Selects a card and lets the arrow keys and Enter go on from there.
+    fn go_to_card(&mut self, card: Card, window: &mut Window, cx: &mut Context<Self>) {
+        self.search
+            .update(cx, |search, cx| search.focus(window, cx));
+        if self.selected != Some(card) {
+            self.pick(card, window, cx);
+        }
+    }
+
+    fn go_to_number(
+        &mut self,
+        GoToNumber(number): &GoToNumber,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prompt = self.listed().nth(number - 1);
+        if let Some(card) = prompt.map(|prompt| Card::Saved(prompt.id)) {
+            self.go_to_card(card, window, cx);
+        }
+    }
+
+    /// The number that goes to this card.
+    fn number(&self, card: Card) -> Option<usize> {
+        let mut numbered = self.listed().take(NUMBERED);
+        let row = numbered.position(|prompt| Card::Saved(prompt.id) == card)?;
+        Some(row + 1)
     }
 
     fn scroll_to_selected(&self) {
@@ -869,7 +886,7 @@ impl Launcher {
     /// Changes are saved first, so what you copy is always in the library too.
     fn copy(&mut self, _: &Copy, window: &mut Window, cx: &mut Context<Self>) {
         if self.searching.is_some() {
-            self.copy_when_found = Some(Which::Selected);
+            self.copy_when_found = true;
             return;
         }
         if self.unsaved().is_some() {
@@ -895,31 +912,6 @@ impl Launcher {
             window,
             cx,
         );
-    }
-
-    fn copy_number(
-        &mut self,
-        CopyNumber(number): &CopyNumber,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.searching.is_some() {
-            self.copy_when_found = Some(Which::Number(*number));
-            return;
-        }
-        let prompt = self.listed().nth(number - 1);
-        let card = prompt.map(|prompt| Card::Saved(prompt.id));
-        if let Some(card) = card.filter(|card| self.has_text(*card)) {
-            self.pick(card, window, cx);
-            self.copy(&Copy, window, cx);
-        }
-    }
-
-    /// The number that copies this card.
-    fn number(&self, card: Card) -> Option<usize> {
-        let mut numbered = self.listed().take(NUMBERED);
-        let row = numbered.position(|prompt| Card::Saved(prompt.id) == card)?;
-        self.has_text(card).then_some(row + 1)
     }
 
     /// Only asks. Holding the keys down or clicking twice must not answer too.
@@ -980,7 +972,7 @@ impl Launcher {
             return;
         };
         self.failure = None;
-        self.copy_when_found = None;
+        self.copy_when_found = false;
         if card == Card::New {
             self.remove(card, window, cx);
         } else {

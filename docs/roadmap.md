@@ -39,7 +39,7 @@ prompt in a few keystrokes, adapt it for the task at hand, and copy it.
   that a stray key does nothing.
 - Use the keyboard to search, move through results, edit the selection,
   copy a prompt, or dismiss the window. The first nine prompts each show a
-  number key that copies them.
+  number key that goes to them. Copying is always a step of its own.
 
 - Above the text you pick what goes into the parts a prompt leaves open, and change
   what there is to pick from. The text shows what you picked.

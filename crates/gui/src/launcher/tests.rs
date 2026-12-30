@@ -375,22 +375,33 @@ mod copy {
         assert_eq!(page(&launcher, cx), Default::default());
         assert!(is_open(cx));
     }
+}
+
+mod numbers {
+    use super::*;
 
     #[gpui::test]
-    fn takes_a_prompt_by_its_number_from_anywhere(cx: &mut TestAppContext) {
-        let library = FakeLibrary::with(PROMPTS);
-        let (_, cx) = open(library.clone(), cx);
+    fn go_to_a_prompt_and_leave_copying_to_you(cx: &mut TestAppContext) {
+        for start in ["", "tab tab"] {
+            let library = FakeLibrary::with(PROMPTS);
+            let (launcher, cx) = open(library.clone(), cx);
 
-        press("tab tab primary-2", cx);
+            press(start, cx);
+            press("primary-2", cx);
+            assert_eq!(page(&launcher, cx).1, "Write a commit message.");
+            assert_eq!(library.copied(), []);
+            assert!(is_open(cx));
 
-        assert_eq!(library.copied(), [(2, "Write a commit message.".into())]);
-        assert!(!is_open(cx));
+            press("down up enter", cx);
+            assert_eq!(library.copied(), [(2, "Write a commit message.".into())]);
+            assert!(!is_open(cx));
+        }
     }
 
     #[gpui::test]
-    fn numbers_the_first_nine_prompts(cx: &mut TestAppContext) {
+    fn are_on_the_first_nine_prompts(cx: &mut TestAppContext) {
         let library = FakeLibrary::with(&[(None, "Say hello."); 10]);
-        let (launcher, cx) = open(library.clone(), cx);
+        let (launcher, cx) = open(library, cx);
         let nine = (1..=9).map(Some);
         assert_eq!(
             numbers(&launcher, cx),
@@ -398,34 +409,22 @@ mod copy {
         );
 
         for number in 1..=9 {
-            let (_, cx) = open(library.clone(), cx);
             press(&format!("primary-{number}"), cx);
-            assert_eq!(library.copied().last().unwrap().0, number);
+            let selected = launcher.read_with(cx, |launcher, _| launcher.selected);
+            assert_eq!(selected, Some(Card::Saved(number)));
         }
     }
 
     #[gpui::test]
-    fn numbers_only_what_can_be_copied(cx: &mut TestAppContext) {
-        let library = FakeLibrary::with(PROMPTS);
-        let (launcher, cx) = open(library.clone(), cx);
+    fn skip_a_prompt_being_written(cx: &mut TestAppContext) {
+        let (launcher, cx) = open(FakeLibrary::with(PROMPTS), cx);
 
-        press("primary-e primary-a backspace primary-n", cx);
-        assert_eq!(numbers(&launcher, cx), [None, None, Some(2), Some(3)]);
-
-        press("primary-1 x", cx);
-        assert_eq!(page(&launcher, cx), ("".into(), "x".into()));
-        assert_eq!(library.copied(), []);
-    }
-
-    #[gpui::test]
-    fn takes_a_number_from_a_search_that_is_still_running(cx: &mut TestAppContext) {
-        let library = FakeLibrary::with(PROMPTS);
-        let (_, cx) = open(library.clone(), cx);
-
-        press_without_waiting("r", cx);
+        press("primary-n x", cx);
+        assert_eq!(numbers(&launcher, cx), [None, Some(1), Some(2), Some(3)]);
         press("primary-2", cx);
 
-        assert_eq!(library.copied(), [(3, "Explain this error.".into())]);
+        assert_eq!(page(&launcher, cx).1, "Write a commit message.");
+        assert!(has_drafts(&launcher, cx));
     }
 }
 
