@@ -153,8 +153,8 @@ one prompt:
 
 Failures print `{"error":{"code":"…","message":"…"}}` to standard error and exit
 with status 1, or 2 when the command itself is wrong. The codes are `usage`,
-`not_found`, `empty_text`, `unknown_choice`, `missing_value`, `invalid_input`,
-`clipboard`, `library` and `output`.
+`not_found`, `empty_text`, `mismatch`, `unknown_choice`, `missing_value`,
+`invalid_input`, `clipboard`, `library` and `output`.
 After `output`, the command has taken effect and only its result is missing.
 `cuecard` without a command prints its help and exits with status 2.
 
@@ -184,8 +184,13 @@ That prints the new prompt with its ID. If it is 7:
 ```sh
 cuecard copy 7 --set "Ticket=AB-12"                          # …in this repo for AB-12.
 cuecard copy 7 --set "Ticket=AB-12" --set "Where=the docs"   # …in the docs for AB-12.
-cuecard edit 7 --choices '[]'                                # removes the choices
+echo "Find bugs." | cuecard edit 7 --stdin --choices '[]'    # removes the choices
 ```
+
+The text and the choices have to match. If the text has a `{{name}}` without a choice, or
+a choice isn't in the text, `add` and `edit` save nothing and the error lists each one. So
+change both in one `edit`. To save them anyway, as for a prompt about templates, add
+`--allow-mismatch`. The desktop app always does, because you see there what is missing.
 
 To fill in a draft without saving it, give `copy` its choices too, as in
 `cuecard copy 7 --stdin --choices '[…]' --set "Ticket=AB-12" < draft.md`. Without
@@ -205,6 +210,20 @@ search use the defaults, or the name of a choice that has none.
 
 The desktop app has a [section for picking](#choices), and
 [Raycast](#raycast-extension) has a form.
+
+### Save prompts with an agent
+
+A new library has one prompt, **Save a prompt to Cuecard**. Copy it and paste it to a
+coding agent on the same computer. It gives the agent the command, and you pick whether to
+save the prompt you typed before it or one that sums up the thread.
+
+If your library is older than this prompt, add it from this folder:
+
+```sh
+cuecard add --allow-mismatch --title "Save a prompt to Cuecard" --tags cuecard --choices '[
+  {"name": "What", "options": ["the prompt I typed above", "a prompt that sums up this thread"]}
+]' < crates/cli/src/starter.md
+```
 
 ### Where prompts are stored
 

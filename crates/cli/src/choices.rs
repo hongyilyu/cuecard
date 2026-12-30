@@ -52,6 +52,34 @@ impl Choices {
         self.get(name)?.default.as_ref()
     }
 
+    /// Refuses a `text` that names what isn't a choice, or doesn't name each choice.
+    pub fn check(&self, text: &str) -> Result<(), Error> {
+        let (mut names, mut problems) = (Vec::new(), Vec::new());
+        for (_, name) in placeholders(text) {
+            if names.contains(&name) {
+                continue;
+            }
+            names.push(name);
+            if self.get(name).is_none() {
+                problems.push(format!(
+                    "the text has {{{{{name}}}}}, but no choice is named `{name}`"
+                ));
+            }
+        }
+        for Choice { name, .. } in &self.0 {
+            if !names.contains(&name.as_str()) {
+                problems.push(format!(
+                    "there is a choice named `{name}`, but no {{{{{name}}}}} in the text"
+                ));
+            }
+        }
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::Mismatch(problems))
+        }
+    }
+
     /// `text` in pieces. Braces around anything else stay in the words as they are, since
     /// prompts can be about templates.
     pub fn parts(&self, text: &str) -> Vec<Part> {
@@ -297,6 +325,24 @@ mod tests {
             let error = fill("{{Where}}", &["where=here"]).unwrap_err();
             assert!(matches!(error, Error::UnknownChoice(name, _) if name == "where"));
         }
+    }
+
+    #[test]
+    fn a_check_names_everything_that_does_not_match() {
+        let problems = |text| match where_and_ticket().check(text) {
+            Ok(()) => vec![],
+            Err(Error::Mismatch(problems)) => problems,
+            Err(error) => panic!("{error}"),
+        };
+        assert_eq!(problems("{{Where}} {{ Ticket }} {{Where}} {x}"), [""; 0]);
+        assert_eq!(
+            problems("{{Were}} {{Ticket}} {{Were}} {{ticket}}"),
+            [
+                "the text has {{Were}}, but no choice is named `Were`",
+                "the text has {{ticket}}, but no choice is named `ticket`",
+                "there is a choice named `Where`, but no {{Where}} in the text",
+            ]
+        );
     }
 
     #[test]

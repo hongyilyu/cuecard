@@ -8,6 +8,8 @@ pub enum Error {
     NotFound(i64),
     #[error("the prompt text is empty")]
     EmptyText,
+    #[error("{}. Make them match, or add --allow-mismatch to save it as it is", .0.join("; "))]
+    Mismatch(Vec<String>),
     #[error("there is no choice named `{0}`, only [{1}]")]
     UnknownChoice(String, String),
     #[error("give a value with --set \"name=value\" for: {}", .0.join(", "))]
@@ -36,6 +38,7 @@ impl Error {
         match self {
             Self::NotFound(_) => "not_found",
             Self::EmptyText => "empty_text",
+            Self::Mismatch(_) => "mismatch",
             Self::UnknownChoice(..) => "unknown_choice",
             Self::MissingValue(_) => "missing_value",
             Self::Input(_) => "invalid_input",

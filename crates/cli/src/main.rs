@@ -66,9 +66,17 @@ enum Command {
         ///
         /// Like [{"name": "Where", "options": ["this repo", "the open PR"]}]. A copy
         /// uses the first option, or the one in "default", unless told otherwise.
-        /// Leave out the options for something that is different each time.
+        /// Leave out the options for something that is different each time. Within single
+        /// quotes in a shell, write an apostrophe as \u0027.
         #[arg(long, value_name = "JSON")]
         choices: Option<Choices>,
+        /// Save it even if the text has a {{name}} without a choice, or a choice isn't in
+        /// the text
+        ///
+        /// Otherwise that is an error, because it is usually a typo. Prompts about
+        /// templates need this.
+        #[arg(long)]
+        allow_mismatch: bool,
     },
     /// Change a saved prompt's title, tags, choices or text
     Edit {
@@ -76,6 +84,9 @@ enum Command {
         id: i64,
         #[command(flatten)]
         changes: EditArgs,
+        /// Save the text and the choices even if they don't match, as for `add`
+        #[arg(long)]
+        allow_mismatch: bool,
     },
     /// Delete a prompt and print what it was
     Delete {
@@ -153,13 +164,31 @@ fn run(command: Command) -> Result<(), Error> {
             title,
             tags,
             choices,
+            allow_mismatch,
         } => {
             let body = read_stdin()?;
+            if !allow_mismatch {
+                choices
+                    .as_ref()
+                    .unwrap_or(&Choices::default())
+                    .check(&body)?;
+            }
             print(&open_library()?.add(title.as_deref(), &tags, choices.as_ref(), &body)?)
         }
-        Command::Edit { id, changes } => {
+        Command::Edit {
+            id,
+            changes,
+            allow_mismatch,
+        } => {
             let body = changes.stdin.then(read_stdin).transpose()?;
-            print(&open_library()?.edit(
+            let library = open_library()?;
+            // Skipped for a new title or new tags, so that a prompt saved anyway can get them.
+            if !allow_mismatch && (body.is_some() || changes.choices.is_some()) {
+                let saved = library.show(id)?;
+                let choices = changes.choices.as_ref().unwrap_or(&saved.choices);
+                choices.check(body.as_deref().unwrap_or(&saved.body))?;
+            }
+            print(&library.edit(
                 id,
                 changes.title.as_deref(),
                 changes.tags.as_deref(),
@@ -196,8 +225,13 @@ fn open_library() -> Result<Library, Error> {
     Library::open(&path)
 }
 
+/// The text of a prompt, which is never blank.
 fn read_stdin() -> Result<String, Error> {
-    io::read_to_string(io::stdin()).map_err(Error::Input)
+    let text = io::read_to_string(io::stdin()).map_err(Error::Input)?;
+    if text.trim().is_empty() {
+        return Err(Error::EmptyText);
+    }
+    Ok(text)
 }
 
 fn print(value: &impl Serialize) -> Result<(), Error> {

@@ -34,6 +34,10 @@ const UPGRADES: [&str; 2] = [
 ];
 const SCHEMA_VERSION: i64 = 1 + UPGRADES.len() as i64;
 
+/// The prompt that every new library starts with. It asks an agent to save a prompt.
+const STARTER: &str = include_str!("starter.md");
+const STARTER_CHOICES: &str = r#"[{"name": "What", "options": ["the prompt I typed above", "a prompt that sums up this thread"]}]"#;
+
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Prompt {
     pub id: i64,
@@ -140,8 +144,13 @@ impl Library {
                     ) STRICT;",
                 )?;
                 transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
-                // The first change upgrades it, like any older library.
                 transaction.pragma_update(None, "user_version", 1)?;
+                upgrade(&transaction)?;
+                transaction.execute(
+                    "INSERT INTO prompts (title, tags, choices, body)
+                     VALUES ('Save a prompt to Cuecard', 'cuecard', ?1, ?2)",
+                    [STARTER_CHOICES, STARTER],
+                )?;
             }
             transaction.commit()?;
         }
@@ -157,13 +166,7 @@ impl Library {
         change: impl FnOnce(&Connection) -> Result<Prompt, Error>,
     ) -> Result<Prompt, Error> {
         let transaction = Transaction::new_unchecked(&self.connection, behavior)?;
-        let version = version(&transaction)?;
-        if version < SCHEMA_VERSION {
-            for upgrade in &UPGRADES[version as usize - 1..] {
-                transaction.execute_batch(upgrade)?;
-            }
-            transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        }
+        upgrade(&transaction)?;
         let prompt = change(&transaction)?;
         transaction.commit()?;
         Ok(prompt)
@@ -215,7 +218,6 @@ impl Library {
         choices: Option<&Choices>,
         body: &str,
     ) -> Result<Prompt, Error> {
-        reject_blank(body)?;
         self.write(TransactionBehavior::Immediate, |connection| {
             Ok(connection.query_one(
                 "INSERT INTO prompts (title, tags, choices, body)
@@ -242,9 +244,6 @@ impl Library {
         choices: Option<&Choices>,
         body: Option<&str>,
     ) -> Result<Prompt, Error> {
-        if let Some(body) = body {
-            reject_blank(body)?;
-        }
         self.write(TransactionBehavior::Immediate, |connection| {
             one(
                 connection,
@@ -288,9 +287,6 @@ impl Library {
         text: Text,
         set_clipboard: impl FnOnce(&str) -> Result<(), ClipboardError>,
     ) -> Result<Prompt, Error> {
-        if let Text::Draft(draft, ..) = &text {
-            reject_blank(draft)?;
-        }
         // Count first, commit last: a library that can't be written leaves the
         // clipboard alone, and a failed copy rolls the count back. An exclusive
         // lock keeps readers from blocking the commit.
@@ -345,9 +341,14 @@ fn version(connection: &Connection) -> Result<i64, Error> {
     }
 }
 
-fn reject_blank(text: &str) -> Result<(), Error> {
-    if text.trim().is_empty() {
-        return Err(Error::EmptyText);
+/// Brings a library up to this version, inside a transaction that locks it.
+fn upgrade(connection: &Connection) -> Result<(), Error> {
+    let version = version(connection)?;
+    if version < SCHEMA_VERSION {
+        for upgrade in &UPGRADES[version as usize - 1..] {
+            connection.execute_batch(upgrade)?;
+        }
+        connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
     Ok(())
 }
@@ -381,8 +382,11 @@ mod tests {
         Text::Draft(text, Choices::default(), &[])
     }
 
+    /// Without the prompt that a new library starts with.
     fn library() -> Library {
-        Library::prepare(Connection::open_in_memory().unwrap()).unwrap()
+        let library = Library::prepare(Connection::open_in_memory().unwrap()).unwrap();
+        library.delete(1).unwrap();
+        library
     }
 
     fn copied(library: &Library, id: i64, text: Text) -> String {
@@ -423,12 +427,6 @@ mod tests {
                 library().add(Some("  "), "", None, "text").unwrap().title,
                 None
             );
-        }
-
-        #[test]
-        fn rejects_blank_text() {
-            let error = library().add(Some("Title"), "", None, " \n\t").unwrap_err();
-            assert_eq!(error.code(), "empty_text");
         }
     }
 
@@ -542,20 +540,6 @@ mod tests {
                     .copy_count,
                 1
             );
-        }
-
-        #[test]
-        fn rejects_blank_text() {
-            let library = library();
-            let id = library.add(None, "", None, "text").unwrap().id;
-            assert_eq!(
-                library
-                    .edit(id, None, None, None, Some("\n"))
-                    .unwrap_err()
-                    .code(),
-                "empty_text"
-            );
-            assert_eq!(library.show(id).unwrap().body, "text");
         }
     }
 
@@ -711,16 +695,6 @@ mod tests {
                 .copy(7, draft("draft"), |_| panic!("the clipboard was set"))
                 .unwrap_err();
             assert_eq!(error.code(), "not_found");
-        }
-
-        #[test]
-        fn rejects_a_blank_draft() {
-            let library = library();
-            let id = library.add(None, "", None, "saved").unwrap().id;
-            let error = library
-                .copy(id, draft(""), |_| panic!("the clipboard was set"))
-                .unwrap_err();
-            assert_eq!(error.code(), "empty_text");
         }
     }
 

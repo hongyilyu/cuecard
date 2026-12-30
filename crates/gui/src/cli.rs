@@ -118,6 +118,8 @@ impl Cli {
     fn save(&self, command: &[&str], draft: &Draft) -> Result<Prompt, Error> {
         let choices = draft.choices.as_ref().map(|it| json!(it).to_string());
         let mut args = command.to_vec();
+        // You see what doesn't match while you edit, and can save it before it does.
+        args.push("--allow-mismatch");
         if let Some(title) = &draft.title {
             args.extend(["--title", title]);
         }
@@ -221,7 +223,10 @@ if [ "$list" ]; then echo "[$prompt]"; else echo "$prompt"; fi
         };
         assert_eq!(
             given(cli.add(&new).unwrap()),
-            ("add --title Review --tags #git".into(), "Find bugs.".into())
+            (
+                "add --allow-mismatch --title Review --tags #git".into(),
+                "Find bugs.".into()
+            )
         );
         let choices = Some(vec![Choice {
             name: "Where".into(),
@@ -235,7 +240,7 @@ if [ "$list" ]; then echo "[$prompt]"; else echo "$prompt"; fi
                     title: Some("Review".into()),
                     ..draft()
                 },
-                "edit 7 --title Review",
+                "edit 7 --allow-mismatch --title Review",
                 "",
             ),
             (
@@ -243,7 +248,7 @@ if [ "$list" ]; then echo "[$prompt]"; else echo "$prompt"; fi
                     tags: Some("#git".into()),
                     ..draft()
                 },
-                "edit 7 --tags #git",
+                "edit 7 --allow-mismatch --tags #git",
                 "",
             ),
             (
@@ -251,7 +256,7 @@ if [ "$list" ]; then echo "[$prompt]"; else echo "$prompt"; fi
                     text: Some("Find bugs.".into()),
                     ..draft()
                 },
-                "edit 7 --stdin",
+                "edit 7 --stdin --allow-mismatch",
                 "Find bugs.",
             ),
             (
@@ -259,7 +264,7 @@ if [ "$list" ]; then echo "[$prompt]"; else echo "$prompt"; fi
                     choices: choices.clone(),
                     ..draft()
                 },
-                &format!("edit 7 --choices {json}"),
+                &format!("edit 7 --allow-mismatch --choices {json}"),
                 "",
             ),
         ] {
