@@ -161,10 +161,10 @@ with status 1, or 2 when the command itself is wrong. The codes are `usage`,
 After `output`, the command has taken effect and only its result is missing.
 `cuecard` without a command prints its help and exits with status 2.
 
-Search takes most of fzf's syntax. Words match fuzzily and all of them must
-match. Use `'word` for an exact match, `^word` and `word$` for the start and
-end, `!word` to exclude, and `a | b` for either. A capital letter makes its word
-case-sensitive.
+Search takes most of fzf's syntax. All words must match: fuzzily in the title and the
+tags, and as typed in the text. Use `'word` for an exact match everywhere, `^word` and
+`word$` for the start and end, `!word` to exclude, and `a | b` for either. A capital
+letter makes its word case-sensitive.
 
 Tags are single words, separated by spaces or commas and saved in lowercase. The
 search looks at them too, whatever the case. `list --tags` keeps only prompts with
@@ -244,9 +244,9 @@ something else or log out.
 
 ## How it works
 
-- The left pane lists prompts by copy count, most used first. Fuzzy search
-  matches the optional title, the tags and the prompt text, and puts the most
-  relevant first. Untitled prompts use their first non-blank line as a label.
+- The left pane lists prompts by copy count, most used first. Search
+  matches the optional title and the tags fuzzily and the prompt text as typed, and
+  puts the most relevant first. Untitled prompts use their first non-blank line as a label.
 - Once prompts have tags, a line under the search shows them, most common first.
   Click one to list only its prompts, and again to list them all. A search then
   looks only at those.

@@ -40,9 +40,9 @@ enum Command {
     List {
         /// Keep only prompts matching this fzf search
         ///
-        /// Words match fuzzily in the title, the tags or the text, and all of them
-        /// must match. Use 'word for an exact match, ^word and word$ for the start
-        /// and end, !word to exclude, and a | b for either.
+        /// Words match fuzzily in the title and the tags, and as typed in the text. All
+        /// of them must match. Use 'word for an exact match everywhere, ^word and word$
+        /// for the start and end, !word to exclude, and a | b for either.
         #[arg(long, default_value = "", allow_hyphen_values = true)]
         query: String,
         /// Keep only prompts with all of these tags, like "git review"

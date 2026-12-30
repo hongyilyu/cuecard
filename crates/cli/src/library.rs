@@ -690,7 +690,7 @@ mod tests {
                 .unwrap()
                 .id;
             let loose = library
-                .add(None, "", None, "come to my next visit", false)
+                .add(Some("Come to my next visit"), "", None, "text", false)
                 .unwrap()
                 .id;
             library.add(None, "", None, "unrelated", false).unwrap();
