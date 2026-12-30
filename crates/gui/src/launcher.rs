@@ -311,7 +311,7 @@ impl Launcher {
             }),
         ];
         theme::apply(window.appearance(), cx);
-        // For a desktop that draws its own title bar with a close button.
+        // For the red button on macOS, and for desktops that draw their own title bar.
         let this = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
             this.update(cx, |this, _| this.may_close()).unwrap_or(true)

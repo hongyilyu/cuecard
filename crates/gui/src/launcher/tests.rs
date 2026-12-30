@@ -247,6 +247,12 @@ fn press_without_waiting(key: &'static str, cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.dispatch_keystroke(key, cx));
 }
 
+/// `y` counts from the lower edge of the search bar.
+fn under_search(x: f32, y: f32, cx: &mut VisualTestContext) -> gpui::Point<Pixels> {
+    let top = cx.update(|window, _| crate::frame::buttons_height(window));
+    gpui::point(gpui::px(x), top + gpui::px(46. + y))
+}
+
 /// A `click_count` of 2 is the second click of a double-click.
 fn click(position: gpui::Point<Pixels>, click_count: usize, cx: &mut VisualTestContext) {
     cx.simulate_event(MouseDownEvent {
@@ -455,7 +461,7 @@ mod search {
         let (launcher, cx) = open(library.clone(), cx);
         press("tab tab", cx);
 
-        let second_row = gpui::point(gpui::px(100.), gpui::px(46. + 75.));
+        let second_row = under_search(100., 75., cx);
         cx.simulate_click(second_row, Default::default());
         assert_eq!(page(&launcher, cx).0, "Commit");
         press("down enter", cx);

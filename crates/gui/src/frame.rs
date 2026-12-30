@@ -2,8 +2,8 @@
 //! that is up to the app, unless the desktop insists on its own title bar.
 
 use gpui::{
-    BoxShadow, Corners, CursorStyle, Decorations, Div, MouseButton, Pixels, ResizeEdge, Stateful,
-    Tiling, Window, black, div, point, prelude::*, px,
+    BoxShadow, Corners, CursorStyle, Decorations, Div, MouseButton, Pixels, Point, ResizeEdge,
+    Stateful, Tiling, Window, black, div, point, prelude::*, px,
 };
 
 use crate::theme::Palette;
@@ -12,6 +12,19 @@ use crate::theme::Palette;
 const MARGIN: Pixels = px(16.);
 const CORNER: Pixels = px(12.);
 const CORNER_GRIP: Pixels = px(24.);
+/// Where the close, minimize and zoom buttons of macOS go: in line with the search
+/// icon below them and the buttons at the other end.
+pub const MAC_BUTTONS: Point<Pixels> = point(px(15.), px(16.));
+
+/// Room to leave for those buttons above the search. Full screen has none.
+pub fn buttons_height(window: &Window) -> Pixels {
+    if cfg!(target_os = "macos") && !window.is_fullscreen() {
+        px(34.)
+    } else {
+        px(0.)
+    }
+}
+
 pub fn frame(content: Stateful<Div>, palette: Palette, window: &mut Window) -> Div {
     let frame = div().size_full();
     let content = content.bg(palette.sheet);
