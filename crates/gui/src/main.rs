@@ -6,6 +6,7 @@ mod instance;
 mod launcher;
 #[cfg(target_os = "macos")]
 mod macos;
+mod notice;
 mod theme;
 
 use std::{env, io, process::ExitCode, sync::Arc};
@@ -80,8 +81,15 @@ fn start() -> io::Result<()> {
         #[cfg(target_os = "macos")]
         {
             macos::set_menus(show, cx);
-            // Gives the keyboard back to the app you came from.
-            cx.on_window_closed(|cx, _| cx.hide()).detach();
+            // Gives the keyboard back to the app you came from. A notice goes later than
+            // the window, when you may have opened that again.
+            cx.on_window_closed(|cx, _| {
+                let mut windows = cx.windows().into_iter();
+                if !windows.any(|window| window.downcast::<Launcher>().is_some()) {
+                    cx.hide();
+                }
+            })
+            .detach();
         }
         cx.spawn(async move |cx| {
             let _instance = instance;

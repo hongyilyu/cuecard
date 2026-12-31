@@ -1,6 +1,7 @@
 mod choices;
 mod coming_back;
 mod editing;
+mod notice;
 mod replacement_window;
 mod save;
 mod tags;
@@ -221,7 +222,8 @@ fn has_drafts(launcher: &Entity<Launcher>, cx: &mut VisualTestContext) -> bool {
 
 fn is_open(cx: &mut VisualTestContext) -> bool {
     cx.run_until_parked();
-    !cx.cx.windows().is_empty()
+    let mut windows = cx.cx.windows().into_iter();
+    windows.any(|window| window.downcast::<Launcher>().is_some())
 }
 
 /// Command on macOS and Control elsewhere.

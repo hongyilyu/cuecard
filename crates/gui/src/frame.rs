@@ -9,8 +9,8 @@ use gpui::{
 use crate::theme::Palette;
 
 /// Room around the window for its shadow, which also catches the mouse for resizing.
-const MARGIN: Pixels = px(16.);
-const CORNER: Pixels = px(12.);
+pub const MARGIN: Pixels = px(16.);
+pub const CORNER: Pixels = px(12.);
 const CORNER_GRIP: Pixels = px(24.);
 /// Where the close, minimize and zoom buttons of macOS go: in line with the search
 /// icon below them and the buttons at the other end.
@@ -77,13 +77,7 @@ pub fn frame(content: Stateful<Div>, palette: Palette, window: &mut Window) -> D
                 .rounded_br(corners.bottom_right)
                 .border_1()
                 .border_color(palette.edge)
-                .shadow(vec![BoxShadow {
-                    color: black().opacity(0.35),
-                    offset: point(px(0.), px(3.)),
-                    blur_radius: px(12.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }]),
+                .shadow(vec![shadow()]),
         )
         // Last, so that they win over the edges and the bars they reach into.
         .when(corners.top_left > px(0.), |frame| {
@@ -118,6 +112,17 @@ pub fn frame(content: Stateful<Div>, palette: Palette, window: &mut Window) -> D
                     .size(CORNER_GRIP),
             )
         })
+}
+
+/// Fits in the margin.
+pub fn shadow() -> BoxShadow {
+    BoxShadow {
+        color: black().opacity(0.35),
+        offset: point(px(0.), px(3.)),
+        blur_radius: px(12.),
+        spread_radius: px(0.),
+        inset: false,
+    }
 }
 
 /// How round the frame's corners are. Something that fills one has to match it,

@@ -30,6 +30,7 @@ use self::{
 };
 use crate::{
     cli::{Draft, Error, Library, Picks, Prompt},
+    notice::{self, Notice},
     theme,
 };
 
@@ -906,7 +907,21 @@ impl Launcher {
         self.work(
             move |library| library.copy(&prompt, &picks),
             |this, copied, window, cx| match copied {
-                Ok(_) => this.dismiss(&Dismiss, window, cx),
+                Ok(prompt) => {
+                    let notice = Notice {
+                        what: "Copied".into(),
+                        name: prompt.label.into(),
+                    };
+                    let shown = notice::show(notice, window, cx);
+                    cx.spawn_in(window, async move |this, cx| {
+                        shown.await;
+                        // Fails only when you closed the window yourself.
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            this.dismiss(&Dismiss, window, cx);
+                        });
+                    })
+                    .detach();
+                }
                 Err(error) => this.fail("Couldn't copy", &error, cx),
             },
             window,
