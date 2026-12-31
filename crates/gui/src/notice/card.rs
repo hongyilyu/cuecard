@@ -68,9 +68,6 @@ pub fn open(
         titlebar: None,
         focus: false,
         kind: kind(cx),
-        is_movable: false,
-        is_resizable: false,
-        is_minimizable: false,
         // You are in another app by now, and the bar should still move smoothly.
         inactive_frame_interval: None,
         window_background: if MAC {
@@ -121,7 +118,7 @@ fn kind(_: &App) -> WindowKind {
 }
 
 impl Render for Card {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = Palette::new(window.appearance());
         let Notice { what, name } = self.notice.clone();
         let width = self.width;
@@ -171,23 +168,38 @@ impl Render for Card {
                     .text_color(palette.secondary)
                     .child(name),
             );
-        let whole = SHOWN + FADE;
+        let still = cx.reduce_motion();
         div().p(MARGIN).child(
             div()
                 .relative()
                 .w(width)
                 .h(HEIGHT)
                 .child(card)
-                .with_animation("time left", Animation::new(whole), move |card, at| {
-                    let passed = whole.mul_f32(at);
-                    let left = 1. - passed.div_duration_f32(SHOWN).min(1.);
-                    let faded =
-                        passed.saturating_sub(SHOWN).as_secs_f32() / FADE.as_secs_f32().max(0.001);
-                    card.opacity(1. - faded.min(1.))
-                        .child(bar(width, left, palette))
-                }),
+                .with_animation(
+                    "time left",
+                    Animation::new(SHOWN + FADE),
+                    move |card, at| {
+                        let (left, opacity) = look(at, still);
+                        card.opacity(opacity).child(bar(width, left, palette))
+                    },
+                ),
         )
     }
+}
+
+/// How much is left of the bar and how solid the card is, `at` this part of its time.
+fn look(at: f32, still: bool) -> (f32, f32) {
+    // Without motion gpui only draws the end, when the card is gone.
+    if still {
+        return (1., 1.);
+    }
+    let passed = (SHOWN + FADE).mul_f32(at);
+    let left = 1. - passed.div_duration_f32(SHOWN);
+    let opacity = match passed.checked_sub(SHOWN) {
+        Some(fading) if !MAC => 1. - fading.div_duration_f32(FADE),
+        _ => 1.,
+    };
+    (left.max(0.), opacity.max(0.))
 }
 
 /// The card's lower edge, of which you see `left` in the middle. It is the border of
@@ -212,4 +224,25 @@ fn bar(width: Pixels, left: f32, palette: Palette) -> impl IntoElement {
                 .border_b(BAR)
                 .border_color(palette.green),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bar_shrinks_before_the_card_fades() {
+        let after = |seconds: f32| look(seconds / (SHOWN + FADE).as_secs_f32(), false);
+
+        assert_eq!(after(0.), (1., 1.));
+        let (left, opacity) = after(0.5);
+        assert!((left - 0.5).abs() < 0.01);
+        assert_eq!(opacity, 1.);
+        assert!(after(1.).0 < 0.01);
+    }
+
+    #[test]
+    fn stays_visible_without_motion() {
+        assert_eq!(look(1., true), (1., 1.));
+    }
 }

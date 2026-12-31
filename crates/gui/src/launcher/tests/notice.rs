@@ -21,10 +21,24 @@ fn says_what_was_copied_for_a_moment(cx: &mut TestAppContext) {
     press("enter", cx);
 
     assert!(!is_open(cx));
+    cx.executor().advance_clock(Duration::from_millis(900));
+    cx.run_until_parked();
     assert_eq!(notices(cx), ["Copied Review"]);
-    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
     assert!(notices(cx).is_empty());
+}
+
+#[gpui::test]
+fn says_a_title_of_two_lines_on_one(cx: &mut TestAppContext) {
+    let (_, cx) = open(
+        FakeLibrary::with(&[(Some("Code\nreview"), "Find bugs.")]),
+        cx,
+    );
+
+    press("enter", cx);
+
+    assert_eq!(notices(cx), ["Copied Code review"]);
 }
 
 #[gpui::test]

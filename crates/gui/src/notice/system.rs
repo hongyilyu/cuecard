@@ -10,8 +10,8 @@ use super::Notice;
 /// About as long as GNOME shows one.
 const SHOWN: Duration = Duration::from_secs(4);
 
-/// The one that is up. The next takes its place, and with it the time until the app quits.
-struct Shown(#[expect(dead_code, reason = "dropping it takes the notification down")] Task<()>);
+/// Waits to take the notification down and quit. The next one starts the wait over.
+struct Shown(#[expect(dead_code, reason = "dropping it ends the wait")] Task<()>);
 
 impl Global for Shown {}
 

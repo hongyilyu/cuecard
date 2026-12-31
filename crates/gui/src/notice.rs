@@ -6,8 +6,6 @@ mod card;
 #[cfg(target_os = "linux")]
 mod system;
 
-use std::fmt::Display;
-
 use gpui::{App, SharedString, Task, Window};
 
 #[cfg(test)]
@@ -22,23 +20,15 @@ pub struct Notice {
 }
 
 /// Shows the notice where `window` is. Close that only when this is done: without a
-/// window the app could quit first.
+/// window the app could quit first. A card fails on GNOME with Wayland, which lets no app
+/// place a window.
 pub fn show(notice: Notice, window: &Window, cx: &mut App) -> Task<()> {
     let card = card::open(notice.clone(), window, cx);
-    cx.spawn(async move |cx| {
+    cx.spawn(async move |_cx| {
         if let Err(error) = card.await {
-            cx.update(|cx| without_card(notice, error, cx));
+            eprintln!("Cuecard couldn't show its card: {error:#}");
+            #[cfg(target_os = "linux")]
+            _cx.update(|cx| system::post(notice, cx));
         }
     })
-}
-
-/// GNOME on Wayland lets no app place a window.
-#[cfg(target_os = "linux")]
-fn without_card(notice: Notice, _: impl Display, cx: &mut App) {
-    system::post(notice, cx);
-}
-
-#[cfg(not(target_os = "linux"))]
-fn without_card(_: Notice, error: impl Display, _: &mut App) {
-    eprintln!("Cuecard couldn't show that it worked: {error}");
 }

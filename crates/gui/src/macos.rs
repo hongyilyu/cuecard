@@ -46,8 +46,8 @@ pub fn set_menus(show: impl Fn() + 'static, cx: &mut App) {
     ]);
 }
 
-/// Keeps notices on the screen when the app hides, which it does with its window. They
-/// are its only panels.
+/// Keeps notices on the screen when the app hides, which it does with its window, and lets
+/// clicks through them. They are its only panels.
 pub fn keep_panels() {
     let Some(main_thread) = MainThreadMarker::new() else {
         return;

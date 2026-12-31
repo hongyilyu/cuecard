@@ -910,17 +910,17 @@ impl Launcher {
                 Ok(prompt) => {
                     let notice = Notice {
                         what: "Copied".into(),
-                        name: prompt.label.into(),
+                        // The command takes a title of several lines.
+                        name: prompt.label.replace('\n', " ").into(),
                     };
                     let shown = notice::show(notice, window, cx);
-                    cx.spawn_in(window, async move |this, cx| {
+                    // Still at work, so that nothing else starts and the window stays until
+                    // the notice is there.
+                    this.working = Some(cx.spawn_in(window, async move |_, cx| {
                         shown.await;
-                        // Fails only when you closed the window yourself.
-                        let _ = this.update_in(cx, |this, window, cx| {
-                            this.dismiss(&Dismiss, window, cx);
-                        });
-                    })
-                    .detach();
+                        // Fails only when the window is gone.
+                        let _ = cx.update(|window, _| window.remove_window());
+                    }));
                 }
                 Err(error) => this.fail("Couldn't copy", &error, cx),
             },

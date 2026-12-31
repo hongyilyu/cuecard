@@ -258,10 +258,11 @@ something else or log out.
   does closing the window. Editing ends with that, with **Done**, or when you go to
   another prompt.
 - Choose **Copy** to put the text on the clipboard and dismiss the window. A small card
-  near the bottom of the screen then says for a second what was copied. GNOME on Wayland
-  lets no app place one, so there it is a notification. If you changed the prompt, this
-  is **Save and Copy**. A successful copy adds one to the prompt's count. Browsing and
-  editing leave the count unchanged.
+  near the bottom of the screen then says for a second what was copied. On X11 it is
+  near the bottom of where the window was. GNOME on Wayland lets no app place one, so
+  there it is a notification. If you changed the prompt, this is **Save and Copy**. A
+  successful copy adds one to the prompt's count. Browsing and editing leave the count
+  unchanged.
 
 ## Workspace
 
