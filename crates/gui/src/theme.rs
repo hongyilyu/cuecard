@@ -2,11 +2,14 @@
 
 use std::borrow::Cow;
 
-use gpui::{App, AssetSource, Hsla, SharedString, WindowAppearance, black, hsla, rgba, white};
+use gpui::{
+    App, AssetSource, Font, Hsla, Pixels, SharedString, TextRun, Window, WindowAppearance, black,
+    hsla, rgba, white,
+};
 use gpui_base::{ColorTokens, Theme};
 
 /// Shades of ink on a see-through sheet. Amber marks the caret, the selection and
-/// text that isn't saved.
+/// text that isn't saved. Green marks what worked.
 #[derive(Clone, Copy)]
 pub struct Palette {
     pub sheet: Hsla,
@@ -22,6 +25,7 @@ pub struct Palette {
     pub highlight: Hsla,
     pub amber: Hsla,
     pub red: Hsla,
+    pub green: Hsla,
 }
 
 impl Palette {
@@ -43,6 +47,7 @@ impl Palette {
                 highlight: rgba(0xffc53d40).into(),
                 amber: rgba(0xffc53dff).into(),
                 red: rgba(0xff7b72ff).into(),
+                green: rgba(0x32d74bff).into(),
             },
             WindowAppearance::Light | WindowAppearance::VibrantLight => Self {
                 sheet: hsla(240. / 360., 0.05, 0.965, sheet),
@@ -57,6 +62,7 @@ impl Palette {
                 highlight: rgba(0xf5b8004d).into(),
                 amber: rgba(0x9a6700ff).into(),
                 red: rgba(0xc62828ff).into(),
+                green: rgba(0x28b84aff).into(),
             },
         }
     }
@@ -81,6 +87,21 @@ pub fn font(cx: &App) -> SharedString {
         .find(|font| installed.iter().any(|name| name == font))
         .unwrap_or(".SystemUIFont")
         .into()
+}
+
+/// How wide these words are on one line.
+pub fn text_width(words: &str, font: Font, size: Pixels, window: &Window) -> Pixels {
+    let run = TextRun {
+        len: words.len(),
+        font,
+        color: Default::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let text = window.text_system();
+    let line = text.shape_line(words.to_owned().into(), size, &[run], None);
+    line.width.ceil()
 }
 
 pub struct Icons;

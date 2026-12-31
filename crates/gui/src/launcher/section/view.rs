@@ -4,7 +4,7 @@ use std::iter;
 
 use gpui::{
     App, Bounds, Context, Div, ElementId, Focusable, FontWeight, Hsla, IntoElement, Pixels, Role,
-    ScrollHandle, SharedString, Stateful, TextRun, Transformation, Window, canvas, div, fill, font,
+    ScrollHandle, SharedString, Stateful, Transformation, Window, canvas, div, fill, font,
     percentage, prelude::*, px, size, svg, transparent_black,
 };
 use gpui_base::input::{self, InlineTokenClickEvent, Input, Textarea};
@@ -16,7 +16,7 @@ use crate::{
         accessibility,
         view::{icon_button, pressable, style_field, tooltip},
     },
-    theme::{CHEVRON, CROSS, INSERT, PIN, Palette},
+    theme::{CHEVRON, CROSS, INSERT, PIN, Palette, text_width},
 };
 
 /// The widest that the names on the left can get.
@@ -168,17 +168,7 @@ impl Launcher {
 
     /// How wide these words are in the section.
     fn width(&self, words: &str, window: &Window) -> Pixels {
-        let run = TextRun {
-            len: words.len(),
-            font: font(self.font.clone()),
-            color: Default::default(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let text = window.text_system();
-        let line = text.shape_line(words.to_owned().into(), px(13.), &[run], None);
-        line.width.ceil()
+        text_width(words, font(self.font.clone()), px(13.), window)
     }
 
     /// A choice with what there is to pick from.

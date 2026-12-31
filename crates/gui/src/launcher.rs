@@ -30,6 +30,7 @@ use self::{
 };
 use crate::{
     cli::{Draft, Error, Library, Picks, Prompt},
+    notice::{self, Notice},
     theme,
 };
 
@@ -906,7 +907,21 @@ impl Launcher {
         self.work(
             move |library| library.copy(&prompt, &picks),
             |this, copied, window, cx| match copied {
-                Ok(_) => this.dismiss(&Dismiss, window, cx),
+                Ok(prompt) => {
+                    let notice = Notice {
+                        what: "Copied".into(),
+                        // The command takes a title of several lines.
+                        name: prompt.label.replace('\n', " ").into(),
+                    };
+                    let shown = notice::show(notice, window, cx);
+                    // Still at work, so that nothing else starts and the window stays until
+                    // the notice is there.
+                    this.working = Some(cx.spawn_in(window, async move |_, cx| {
+                        shown.await;
+                        // Fails only when the window is gone.
+                        let _ = cx.update(|window, _| window.remove_window());
+                    }));
+                }
                 Err(error) => this.fail("Couldn't copy", &error, cx),
             },
             window,

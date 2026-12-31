@@ -54,7 +54,7 @@ without saving it, select it all and copy it as in any other app.
 | Action | Result |
 | --- | --- |
 | **Edit** | Let you change the title, the text and the tags. |
-| **Copy** | Copy the prompt to the clipboard. On success, count the copy and dismiss the window. |
+| **Copy** | Copy the prompt to the clipboard. On success, count the copy, dismiss the window and say what was copied. |
 | **Save and Copy** | Takes the place of **Copy** while there are changes. Save them, then copy. |
 | **Save** | Save the changes and stay. It has a keyboard shortcut, not a button. |
 | **Cancel** | Discard the changes to this prompt, stop editing and stay. |

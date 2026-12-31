@@ -3,7 +3,7 @@
 use gpui::{App, DisplayId, KeyBinding, Menu, MenuItem, OsAction, actions};
 use gpui_base::input;
 use objc2::MainThreadMarker;
-use objc2_app_kit::NSScreen;
+use objc2_app_kit::{NSApplication, NSPanel, NSScreen};
 use objc2_foundation::{NSNumber, ns_string};
 
 use crate::launcher::{Copy, Dismiss, NewPrompt, Save};
@@ -44,6 +44,21 @@ pub fn set_menus(show: impl Fn() + 'static, cx: &mut App) {
             MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
         ]),
     ]);
+}
+
+/// Keeps notices on the screen when the app hides, which it does with its window, and lets
+/// clicks through them. They are its only panels.
+pub fn keep_panels() {
+    let Some(main_thread) = MainThreadMarker::new() else {
+        return;
+    };
+    for window in NSApplication::sharedApplication(main_thread).windows() {
+        if let Ok(panel) = window.downcast::<NSPanel>() {
+            panel.setHidesOnDeactivate(false);
+            panel.setCanHide(false);
+            panel.setIgnoresMouseEvents(true);
+        }
+    }
 }
 
 /// The display you are typing on, whichever app that is in.
